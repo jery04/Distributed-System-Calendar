@@ -248,3 +248,84 @@ code was touched:
 - The Ray head is still a single point of failure, and the deployment assumes
   the host can hold six Ray processes.
 - Native runtime does not exist yet; T1 starts with transport injection.
+
+---
+
+## T1 — Raft transport injection seam
+
+Date: 2026-12-13
+Branch: `main`, after T0b (`4462f68`)
+
+### Changes
+
+- Added an optional `transport` argument to `RaftReplica`. The parameter is
+  appended after the existing constructor arguments, so the positional actor
+  creation calls in `start_raft_cluster` and the supervisor remain unchanged.
+- `RaftReplica` passes the injected transport to `RaftNode`. When no transport
+  is supplied, it still creates `RayTransport(namespace=namespace,
+  timeout=transport_timeout)` exactly as before.
+- Added `ReplicaTransport`, a structural protocol for the synchronous
+  `send(source, target, message)` transport interface.
+- Added `server/tests/test_raft_actor.py`:
+  - two replicas built with the same `InMemoryNetwork` elect a leader without
+    starting Ray;
+  - a replica built without an injected transport still uses `RayTransport`.
+
+This is an injection seam only. Message encoding, transport failure handling,
+timeouts, the Raft protocol, the public HTTP API and the SQLite schema are
+unchanged.
+
+### Test-first sequence
+
+Before the implementation, the new test file was run with:
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -m pytest server/tests/test_raft_actor.py -q -rs
+```
+
+It failed as intended: **1 failed, 1 passed**. The failure was
+`TypeError: RaftReplica.__init__() got an unexpected keyword argument
+'transport'`, proving that the injection seam did not exist yet.
+
+After the implementation:
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -m pytest server/tests/test_raft_actor.py --junitxml=/tmp/opencode/sdcal-t1-specific.xml
+```
+
+→ **2 passed, 0 failed, 0 errors, 0 skipped, 0.17 s**.
+
+The related Raft tests, including the Ray-backed Raft integration tests, were
+also run:
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -m pytest server/tests/test_raft_*.py server/tests/test_ray_raft.py -q -rs
+```
+
+→ **108 passed, 0 failed, 0 errors, 0 skipped**.
+
+### Full-suite result
+
+Command:
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -m pytest -rs --junitxml=/tmp/opencode/sdcal-t1.xml
+```
+
+Result: **exit 0 — 281 passed, 0 failed, 0 errors, 0 skipped, 72.26 s** (JUnit
+XML totals). This is the T0b baseline of 279 tests plus the two new T1 tests.
+All 26 Ray integration tests ran; none was skipped. The only warning was the
+pre-existing `StarletteDeprecationWarning` about `httpx` in FastAPI's
+`TestClient`.
+
+### Acceptance
+
+- A `RaftReplica` can be built with an in-memory transport and communicates
+  through it.
+- Omitting the transport preserves the `RayTransport` default.
+- The whole existing suite remains green with no skipped Ray tests.
+
+### Open issues
+
+- The native transport and wire codec are intentionally deferred to T2 and T4.
+- No deployment or runtime-mode changes were made in T1.

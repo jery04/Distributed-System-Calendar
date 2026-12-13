@@ -67,6 +67,13 @@ class ReplicatedState(Protocol):
         """Return the applied entries after the given cursor."""
 
 
+class ReplicaTransport(Protocol):
+    """Synchronous transport used for Raft RPCs."""
+
+    def send(self, source: str, target: str, message: Any) -> Any:
+        """Deliver a message and return the target's reply."""
+
+
 class RaftReplica:
     """Plain replica implementation; wrapped by ``RaftActor`` in Ray."""
 
@@ -81,15 +88,19 @@ class RaftReplica:
         election_timeout: Tuple[float, float] = DEFAULT_ELECTION_TIMEOUT,
         heartbeat_interval: float = DEFAULT_HEARTBEAT_INTERVAL,
         placement_key: Optional[str] = None,
+        transport: Optional[ReplicaTransport] = None,
     ) -> None:
         """Initialize the instance and its required state."""
         self.state = state_factory()
         self.storage = SQLiteStorage(db_path)
         self.placement_key = placement_key
+        if transport is None:
+            transport = RayTransport(namespace=namespace, timeout=transport_timeout)
+        self.transport = transport
         self.node = RaftNode(
             node_id,
             peers,
-            RayTransport(namespace=namespace, timeout=transport_timeout),
+            self.transport,
             clock=RealClock(),
             election_timeout=election_timeout,
             heartbeat_interval=heartbeat_interval,
