@@ -21,6 +21,9 @@ node_modules/
 # Local agent instructions
 /AGENTS.md
 
+# Local planning notes
+/RAY_REMOVAL_HANDOFF.md
+
 # Local wheel cache used to build the container images offline
 /deploy/wheelhouse/*
 !/deploy/wheelhouse/.gitkeep
