@@ -75,8 +75,12 @@ def main() -> None:
             fail(f"{name} no está conectado a la red {NETWORK}")
     print(f"OK: {len(names)} contenedores activos en la red {NETWORK}")
 
+    # Temporal: se elimina junto con Ray en T10.
+    # `docker exec` no hereda el entorno del entrypoint, así que el CLI de Ray
+    # necesita el mismo RAY_AUTH_MODE=disabled que los contenedores.
     ray_status = docker(
-        "exec", "ray-head", "ray", "status", "--address=127.0.0.1:6379"
+        "exec", "-e", "RAY_AUTH_MODE=disabled", "ray-head",
+        "ray", "status", "--address=127.0.0.1:6379",
     )
     for resource in ["sdcal-node-head"] + [
         f"sdcal-node-{index}" for index in range(1, WORKERS + 1)

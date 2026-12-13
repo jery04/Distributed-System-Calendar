@@ -8,7 +8,8 @@ COPY client ./client
 
 COPY deploy/wheelhouse /wheelhouse
 ARG PIP_ARGS="--timeout 60 --retries 10"
-RUN pip install --no-cache-dir $PIP_ARGS --find-links=/wheelhouse -e . \
+# Ray fijado a la versión verificada en T0b; debe coincidir con pyproject.toml.
+RUN pip install --no-cache-dir $PIP_ARGS --find-links=/wheelhouse "ray[client]==2.61.0" -e . \
   && rm -rf /wheelhouse
 
 EXPOSE 8080

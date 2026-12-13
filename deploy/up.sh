@@ -84,8 +84,11 @@ if [ "${SDCAL_SKIP_BUILD:-0}" != "1" ]; then
 fi
 
 log "levantando Ray head"
+# Temporal: se elimina junto con Ray en T10.
+# El dashboard (8265) y el GCS (6379) no tienen autenticación con
+# RAY_AUTH_MODE=disabled, así que sólo se publican en loopback.
 docker run -d --restart unless-stopped --name ray-head --network "$NETWORK" \
-  -p 6379:6379 -p 8265:8265 \
+  -p 127.0.0.1:6379:6379 -p 127.0.0.1:8265:8265 \
   -v sdcal-gcs-data:/app/data/gcs \
   "$IMAGE-head" >/dev/null
 
@@ -107,6 +110,7 @@ for index in $(seq 1 "$APIS"); do
   port=$((8080 + index))
   docker run -d --restart unless-stopped \
     --name "sdcal-api-$index" --network "$NETWORK" \
+    -e RAY_AUTH_MODE=disabled \
     -e SDCAL_API_TOKENS="${SDCAL_API_TOKENS:-}" \
     -e SDCAL_AUTH_SECRET="$SDCAL_AUTH_SECRET" \
     -e SDCAL_AUTH_RATE_LIMIT="${SDCAL_AUTH_RATE_LIMIT:-}" \

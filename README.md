@@ -45,8 +45,9 @@ Web interface
 - PowerShell to use the simple start and stop commands on Windows.
 - Node.js 18 or later and npm to run the web interface.
 - Python 3.10 or later and pip to run the backend locally.
-- Ray 2.60.0 or later with client support (`ray[client]`) to run the backend
-  locally.
+- Ray 2.61.0 with client support (`ray[client]`) to run the backend locally.
+  The version is pinned because Ray 2.61 enables token authentication by
+  default.
 - Python 3 to generate an authentication secret when using the Bash deployment
   script.
 - Internet access when building the images for the first time.
