@@ -1,6 +1,7 @@
 """Consensus primitives for the coordinator replicas."""
 
 from .clock import Clock, FakeClock, RealClock
+from .codec import CODEC_VERSION, CodecError, decode, encode
 from .log import RaftLog
 from .node import NotLeaderError, RaftNode, Role
 from .messages import (
@@ -20,7 +21,9 @@ from .transport import InMemoryNetwork, TransportError
 __all__ = [
     "AppendEntries",
     "AppendEntriesResponse",
+    "CODEC_VERSION",
     "Clock",
+    "CodecError",
     "FakeClock",
     "InMemoryNetwork",
     "InstallSnapshot",
@@ -38,4 +41,6 @@ __all__ = [
     "SQLiteStorage",
     "Storage",
     "TransportError",
+    "decode",
+    "encode",
 ]

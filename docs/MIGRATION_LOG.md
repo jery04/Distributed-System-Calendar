@@ -329,3 +329,108 @@ pre-existing `StarletteDeprecationWarning` about `httpx` in FastAPI's
 
 - The native transport and wire codec are intentionally deferred to T2 and T4.
 - No deployment or runtime-mode changes were made in T1.
+
+---
+
+## T2 — Versioned Raft wire codec
+
+Date: 2026-12-14
+Branch: `main`, after T1 (`0a40031`)
+
+### Changes
+
+- Added `server/ray_app/consensus/codec.py` with `CODEC_VERSION = 1`,
+  `encode(message) -> bytes`, `decode(data)` and `CodecError`.
+- The wire format is deterministic JSON with a versioned envelope:
+
+  ```json
+  {"payload": {...}, "type": "PreVote", "version": 1}
+  ```
+
+- Supported types: `LogEntry`, `PreVote`, `PreVoteResponse`, `RequestVote`,
+  `RequestVoteResponse`, `AppendEntries`, `AppendEntriesResponse`,
+  `InstallSnapshot` and `InstallSnapshotResponse`.
+- `LogEntry.command` is encoded and decoded as a JSON object.
+- `InstallSnapshot.data` is encoded as standard padded base64 and decoded with
+  strict validation.
+- Decoding validates the version, message type, field types and base64 before
+  constructing the frozen dataclasses. Unknown versions and message types raise
+  `CodecError`.
+- The codec uses `json.dumps`/`json.loads` with sorted keys and ASCII escaping.
+  It never imports or uses `pickle`.
+- Exported `CODEC_VERSION`, `CodecError`, `encode` and `decode` from
+  `server/ray_app/consensus/__init__.py`.
+
+### Test-first sequence
+
+Before the implementation, the new test file was run with:
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -m pytest server/tests/test_raft_codec.py -rs
+```
+
+It failed as intended during collection with
+`ModuleNotFoundError: No module named 'server.ray_app.consensus.codec'`, proving
+that the codec did not exist yet.
+
+After the implementation:
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -m pytest server/tests/test_raft_codec.py -rs
+```
+
+→ **23 passed, 0 failed, 0 errors, 0 skipped, 0.22 s**.
+
+Coverage includes:
+
+- round-trip of all nine message types;
+- `InstallSnapshot` with empty, binary and 1 MiB payloads, including an
+  assertion that the wire field is base64;
+- empty and large JSON commands, including Unicode and nested data;
+- empty and 512-entry `AppendEntries`;
+- unknown versions `2`, `None`, `"1"` and `True`;
+- unknown message types and invalid base64;
+- rejection of non-JSON commands instead of falling back to pickle.
+
+### Related and full-suite results
+
+The related Raft suite, including the Ray-backed Raft integration test, was run
+with:
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -m pytest server/tests/test_raft_*.py server/tests/test_ray_raft.py --junitxml=/tmp/opencode/sdcal-t2-related.xml
+```
+
+→ **131 passed, 0 failed, 0 errors, 0 skipped, 9.08 s**.
+
+Full suite:
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -m pytest -rs --junitxml=/tmp/opencode/sdcal-t2-final.xml
+```
+
+→ **exit 0 — 304 passed, 0 failed, 0 errors, 0 skipped, 80.01 s** (JUnit XML
+totals). This is the T2 baseline of 281 tests plus the 23 codec tests. All 26
+`test_ray_*` integration tests ran; none was skipped. The only warning was the
+pre-existing `StarletteDeprecationWarning` about `httpx`.
+
+The server restart during this task wiped `/tmp/opencode`, so the virtualenv was
+recreated with `pip install -e ".[test]"`. Ray remained pinned to **2.61.0**;
+the loose FastAPI/uvicorn ranges resolved to 0.168.1 and 0.57.0 respectively,
+and the full suite passed with those versions.
+
+### Acceptance
+
+- Every type in `consensus/messages.py` has an explicit round-trip test.
+- `LogEntry.command`, empty and large payloads, and `InstallSnapshot` bytes are
+  preserved exactly.
+- Unknown versions are rejected.
+- No pickle is used.
+
+### Open issues
+
+- The codec is not wired into a transport yet; `NativeTransport` will use it in
+  T4. Ray actors continue to pickle messages until T10, which is unchanged in
+  T2.
+- Commands are required to be JSON objects. Non-JSON command values are
+  rejected rather than serialized with a fallback such as pickle.
