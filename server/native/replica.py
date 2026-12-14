@@ -7,22 +7,11 @@ from typing import Any, AsyncIterator, Dict, Optional
 from fastapi import FastAPI, HTTPException, Request, Response
 
 from server.ray_app.consensus.codec import CodecError, decode, encode
-from server.ray_app.consensus.transport import TransportError
 from server.ray_app.logging_config import get_logger
 from server.ray_app.raft_actor import RaftReplica
 
 from .config import DEFAULT_TICK_INTERVAL, ReplicaConfig
-
-
-class PendingNativeTransport:
-    """Temporal: sustituido por NativeTransport en T4."""
-
-    def send(self, source: str, target: str, message: Any) -> Any:
-        """Reject RPCs until the native transport is introduced in T4."""
-        raise TransportError(
-            "raft: native transport is not configured "
-            f"({source} -> {target})"
-        )
+from .transport import transport_from_environment
 
 
 class ReplicaRuntime:
@@ -110,15 +99,13 @@ def build_replica(
     transport: Optional[Any] = None,
 ) -> RaftReplica:
     """Build the plain replica owned by a native process."""
+    if transport is None:
+        transport = transport_from_environment(config.peers)
     return RaftReplica(
         config.replica_id,
         sorted(config.peers),
         str(config.db_path),
-        transport=(
-            transport
-            if transport is not None
-            else PendingNativeTransport()
-        ),
+        transport=transport,
     )
 
 

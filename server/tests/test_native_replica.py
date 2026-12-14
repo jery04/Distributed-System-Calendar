@@ -17,11 +17,8 @@ from fastapi.testclient import TestClient
 
 from server.native.config import build_config, config_from_args
 from server.native.lock import DatabaseLock, DatabaseLockError
-from server.native.replica import (
-    PendingNativeTransport,
-    ReplicaRuntime,
-    create_replica_app,
-)
+from server.native.replica import ReplicaRuntime, create_replica_app
+from server.native.transport import NativeTransport
 from server.ray_app.consensus.codec import decode, encode
 from server.ray_app.consensus.messages import PreVote, PreVoteResponse
 from server.ray_app.raft_actor import RaftReplica
@@ -200,7 +197,7 @@ def test_message_endpoint_round_trips_a_raft_rpc(tmp_path):
         "n0",
         [],
         str(tmp_path / "n0.db"),
-        transport=PendingNativeTransport(),
+        transport=NativeTransport({}),
         election_timeout=(60.0, 60.0),
     )
     runtime = ReplicaRuntime(replica, replica_id="n0", tick_interval=0.01)

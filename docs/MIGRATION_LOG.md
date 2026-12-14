@@ -546,3 +546,120 @@ totals). This is the T2 baseline of 304 tests plus the seven T3 tests. All 26
   authentication is still to be decided during deployment hardening.
 - `fcntl` makes the native lock Unix-only. The Windows wrapper runs through
   WSL, so this matches the current deployment model.
+
+---
+
+## T4 — Synchronous native transport
+
+Date: 2026-12-14
+Branch: `main`, after T3 (`bc6e23b`)
+
+### Changes
+
+- Added `server/native/transport.py` with `NativeTransport`, a synchronous
+  `send(source, target, message)` implementation over HTTP.
+- Messages are serialized with the T2 codec (`encode`/`decode`); no pickle and
+  no Ray ObjectRef is involved. Snapshot `bytes` therefore use the codec's
+  base64 wire representation.
+- Each peer is addressed as `<peer-url>/message`. Peer URLs must be explicit
+  `http://` or `https://` endpoints; invalid schemes, empty hosts, queries and
+  fragments are rejected at startup.
+- `urllib.request` is used with a `ProxyHandler({})` opener so `HTTP(S)_PROXY`
+  cannot redirect internal Raft traffic.
+- Failure semantics match `RayTransport`:
+  - every failed send increments a per-target counter;
+  - the second failure (`failure_threshold`) starts a `failure_cooldown` and
+    resets the counter;
+  - sends during cooldown raise
+    `TransportError("raft: target <id> is marked as down")` without touching the
+    network;
+  - a successful reply clears the counter and the cooldown;
+  - an unmapped peer is treated like Ray's missing actor: it raises
+    `TransportError` and counts as a failure.
+- `reset(target)` forgets the state for one peer.
+- Timing policy is configurable through:
+  - `SDCAL_RAFT_TRANSPORT_TIMEOUT` (default `0.1` s);
+  - `SDCAL_RAFT_TRANSPORT_FAILURE_THRESHOLD` (default `2`);
+  - `SDCAL_RAFT_TRANSPORT_FAILURE_COOLDOWN` (default `0.5` s).
+- `build_replica` now creates `NativeTransport` from `ReplicaConfig.peers` and
+  the environment. `PendingNativeTransport` was removed, and the T3 message
+  test now uses an empty `NativeTransport`.
+
+### Test-first sequence
+
+Before the implementation:
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -m pytest server/tests/test_native_transport.py -rs
+```
+
+→ collection error:
+`ModuleNotFoundError: No module named 'server.native.transport'`.
+
+After the implementation:
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -m pytest server/tests/test_native_transport.py -rs
+```
+
+→ **20 passed, 0 failed, 0 errors, 0 skipped, 3.26 s**.
+
+The tests use a real `ThreadingHTTPServer` on localhost, not a mocked client.
+Coverage includes:
+
+- a successful `PreVote` request/response round trip;
+- an `InstallSnapshot` carrying all 256 byte values, proving binary payloads
+  survive the HTTP and codec path;
+- connection refused;
+- a peer that sleeps longer than the configured timeout, with an elapsed-time
+  assertion;
+- HTTP 500 responses;
+- exactly two failures followed by a silent cooldown, then recovery after the
+  cooldown;
+- success clearing a previous failure count;
+- an unmapped peer counting as a failure;
+- environment overrides and rejection of zero/NaN/negative policy values;
+- rejection of peer URLs without an explicit HTTP(S) scheme or host;
+- `reset(target)`;
+- `build_replica` wiring the peer map and timeout into `NativeTransport`.
+
+### Related and full-suite results
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -m pytest server/tests/test_native_transport.py server/tests/test_native_replica.py server/tests/test_raft_*.py server/tests/test_ray_raft.py --junitxml=/tmp/opencode/sdcal-t4-related.xml
+```
+
+→ **158 passed, 0 failed, 0 errors, 0 skipped, 13.65 s**.
+
+Full suite:
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -m pytest -rs --junitxml=/tmp/opencode/sdcal-t4-final.xml
+```
+
+→ **exit 0 — 331 passed, 0 failed, 0 errors, 0 skipped, 75.09 s** (JUnit XML
+totals). This is the T3 baseline of 311 tests plus the 20 T4 tests. All 26
+`test_ray_*` integration tests ran; none was skipped.
+
+### Acceptance
+
+- Success against a local server: passed.
+- Connection refused: passed.
+- Slow peer: bounded by the configured timeout.
+- Cooldown after two failures: passed, including proof that no HTTP request is
+  issued while blocked.
+- Recovery after cooldown: passed.
+- Timeouts and failure policy configurable through the environment: passed.
+
+### Open issues
+
+- `ReplicaRuntime.tick` holds the consensus lock while `RaftNode` sends RPCs,
+  as Ray's single-threaded actor did implicitly. With synchronous HTTP this can
+  delay inbound messages until the tick finishes. T5 must measure election
+  churn over the required quiet window; if it appears, the lock scope or the
+  tick's outbound-send strategy will need to be revisited.
+- `urllib` applies the timeout per socket operation, not as a strict total
+  deadline. For local peers this is equivalent in practice, but a peer that
+  trickles bytes could exceed the nominal timeout.
+- The replica endpoints still have no shared-secret authentication. They are
+  intended for the internal Docker network and will be hardened in deployment.
