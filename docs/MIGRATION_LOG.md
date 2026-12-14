@@ -434,3 +434,115 @@ and the full suite passed with those versions.
   T2.
 - Commands are required to be JSON objects. Non-JSON command values are
   rejected rather than serialized with a fallback such as pickle.
+
+---
+
+## T3 — Native replica process
+
+Date: 2026-12-14
+Branch: `main`, after T2 (`422ec13`)
+
+### Changes
+
+- Added `server/cmd/sdcal_replica.py`, one process per replica:
+  - stable replica ID from `--replica-id` or `SDCAL_REPLICA_ID`;
+  - peer map from `--peers` or `SDCAL_REPLICA_PEERS` (JSON object);
+  - data directory from `--data-dir` or `SDCAL_REPLICA_DATA_DIR`;
+  - host/port from `--host`/`--port` or `SDCAL_REPLICA_HOST`/`SDCAL_REPLICA_PORT`;
+  - tick interval from `--tick-interval` or `SDCAL_REPLICA_TICK_INTERVAL`,
+    defaulting to 50 ms.
+- Replica IDs are restricted to `n<number>`, so an ID cannot escape the data
+  directory. The database remains `<data-dir>/n<number>.db`; the schema is the
+  existing `meta`, `log` and `snapshot` schema owned by `SQLiteStorage`.
+- Added `server/native/lock.py`. Before opening SQLite, the process takes a
+  non-blocking exclusive `fcntl.flock` on the sidecar `n<number>.db.lock`. A
+  second process using the same database exits with status 2 and
+  `raft: database is already locked`.
+- Added `server/native/replica.py`:
+  - `ReplicaRuntime` owns a 50 ms tick thread and one `RLock` shared by tick,
+    incoming RPCs and status reads, matching the serialization the Ray actor
+    previously provided implicitly;
+  - `PendingNativeTransport` is a temporary transport that rejects sends until
+    T4 supplies `NativeTransport`;
+  - `build_replica` constructs the existing `RaftReplica` with an injected
+    transport, preserving the consensus core and storage;
+  - `create_replica_app` exposes `GET /health`, `GET /status` and
+    `POST /message`. `/message` accepts and returns the T2 codec bytes.
+- Fixed `RaftReplica.status` to report `ray_node_id` only when Ray is actually
+  initialized. Inside a Ray actor the behavior is unchanged; a native process
+  with Ray installed but not initialized no longer raises.
+
+### Test-first sequence
+
+Before the implementation:
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -m pytest server/tests/test_native_replica.py -rs
+```
+
+→ collection error: `ModuleNotFoundError: No module named 'server.native'`.
+
+The first run after the implementation had **5 passed, 1 failed**. The process
+did complete Uvicorn's graceful shutdown, but returned `-SIGTERM`: Uvicorn
+0.57 deliberately re-raises the captured signal after closing the app. The test
+was corrected to require either `0` or `-SIGTERM`, plus
+`Application shutdown complete`, SQLite `integrity_check=ok` and a reacquirable
+lock. This validates the actual clean-shutdown contract rather than weakening
+it.
+
+Final task-specific run:
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -m pytest server/tests/test_native_replica.py -rs
+```
+
+→ **7 passed, 0 failed, 0 errors, 0 skipped, 1.29 s**.
+
+Coverage includes:
+
+- environment and CLI configuration precedence;
+- stable `n*.db` naming and rejection of path-traversal replica IDs;
+- exclusive lock refusal and reacquisition after release;
+- background tick execution and cleanup;
+- `/message` round-trip through the versioned codec and rejection of invalid
+  bodies;
+- a real subprocess serving `/health` and `/status`, creating the expected
+  schema, refusing a second writer on the same database, shutting down through
+  Uvicorn's lifespan, preserving SQLite integrity and releasing the lock.
+
+### Related and full-suite results
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -m pytest server/tests/test_native_replica.py server/tests/test_raft_*.py server/tests/test_ray_raft.py --junitxml=/tmp/opencode/sdcal-t3-related.xml
+```
+
+→ **138 passed, 0 failed, 0 errors, 0 skipped, 10.20 s**.
+
+Full suite:
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -m pytest -rs --junitxml=/tmp/opencode/sdcal-t3-final.xml
+```
+
+→ **exit 0 — 311 passed, 0 failed, 0 errors, 0 skipped, 74.66 s** (JUnit XML
+totals). This is the T2 baseline of 304 tests plus the seven T3 tests. All 26
+`test_ray_*` integration tests ran; none was skipped.
+
+### Acceptance
+
+- The process starts, serves health/status, and shuts down through the app
+  lifespan with a valid SQLite database.
+- A second process on the same database refuses to start.
+- The database keeps the `n*.db` name and the existing schema.
+- Tick and RPC/status access are serialized by the same runtime lock.
+
+### Open issues
+
+- `PendingNativeTransport` is temporary; T4 replaces it with the synchronous
+  native HTTP transport and its timeout/failure semantics.
+- The peer map is parsed and passed to `RaftNode`, but addresses are not used
+  until T4.
+- Replica endpoints are intended for the internal Docker network; shared-secret
+  authentication is still to be decided during deployment hardening.
+- `fcntl` makes the native lock Unix-only. The Windows wrapper runs through
+  WSL, so this matches the current deployment model.

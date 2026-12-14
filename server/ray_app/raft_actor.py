@@ -213,7 +213,7 @@ class RaftReplica:
         """Return the current service or replica status."""
         status = self.node.status()
         status["placement_key"] = self.placement_key
-        if ray is not None:
+        if ray is not None and ray.is_initialized():
             status["ray_node_id"] = ray.get_runtime_context().get_node_id()
         return status
 
