@@ -144,6 +144,79 @@ def test_cli_values_override_environment(monkeypatch, tmp_path):
     assert config.tick_interval == 0.25
 
 
+def test_config_reads_raft_tunables_from_environment(monkeypatch, tmp_path):
+    """Verify the election, heartbeat and snapshot settings are configurable."""
+    monkeypatch.setenv("SDCAL_REPLICA_ID", "n0")
+    monkeypatch.setenv("SDCAL_REPLICA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SDCAL_REPLICA_ELECTION_TIMEOUT_LOW", "0.6")
+    monkeypatch.setenv("SDCAL_REPLICA_ELECTION_TIMEOUT_HIGH", "1.8")
+    monkeypatch.setenv("SDCAL_REPLICA_HEARTBEAT_INTERVAL", "0.04")
+    monkeypatch.setenv("SDCAL_REPLICA_SNAPSHOT_THRESHOLD", "25")
+    args = SimpleNamespace(
+        replica_id=None,
+        peers=None,
+        data_dir=None,
+        host=None,
+        port=None,
+        tick_interval=None,
+        election_timeout_low=None,
+        election_timeout_high=None,
+        heartbeat_interval=None,
+        snapshot_threshold=None,
+    )
+
+    config = config_from_args(args)
+
+    assert config.election_timeout_low == 0.6
+    assert config.election_timeout_high == 1.8
+    assert config.heartbeat_interval == 0.04
+    assert config.snapshot_threshold == 25
+
+
+def test_config_defaults_preserve_production_timings(tmp_path):
+    """Verify that omitted tunables keep the documented production values."""
+    config = build_config(
+        replica_id="n0",
+        peers={},
+        data_dir=str(tmp_path),
+        host="127.0.0.1",
+        port=8090,
+        tick_interval=0.05,
+    )
+
+    assert config.election_timeout_low == 0.5
+    assert config.election_timeout_high == 1.5
+    assert config.heartbeat_interval == 0.05
+    assert config.snapshot_threshold == 1000
+
+
+@pytest.mark.parametrize(
+    "overrides,match",
+    [
+        (
+            {"election_timeout_low": 2.0, "election_timeout_high": 1.0},
+            "high must be >= low",
+        ),
+        ({"heartbeat_interval": 0.0}, "heartbeat interval"),
+        ({"snapshot_threshold": 0}, "snapshot threshold"),
+    ],
+)
+def test_config_rejects_invalid_raft_tunables(tmp_path, overrides, match):
+    """Verify that invalid election, heartbeat and snapshot settings fail."""
+    settings = {
+        "replica_id": "n0",
+        "peers": {},
+        "data_dir": str(tmp_path),
+        "host": "127.0.0.1",
+        "port": 8090,
+        "tick_interval": 0.05,
+    }
+    settings.update(overrides)
+
+    with pytest.raises(ValueError, match=match):
+        build_config(**settings)
+
+
 def test_replica_id_cannot_escape_the_data_directory(tmp_path):
     """Verify that replica IDs are restricted to the stable n<number> format."""
     with pytest.raises(ValueError, match="replica id"):

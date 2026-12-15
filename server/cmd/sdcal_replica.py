@@ -44,6 +44,30 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="seconds between Raft ticks (or SDCAL_REPLICA_TICK_INTERVAL)",
     )
+    parser.add_argument(
+        "--election-timeout-low",
+        type=float,
+        default=None,
+        help="minimum election timeout in seconds",
+    )
+    parser.add_argument(
+        "--election-timeout-high",
+        type=float,
+        default=None,
+        help="maximum election timeout in seconds",
+    )
+    parser.add_argument(
+        "--heartbeat-interval",
+        type=float,
+        default=None,
+        help="seconds between leader heartbeats",
+    )
+    parser.add_argument(
+        "--snapshot-threshold",
+        type=int,
+        default=None,
+        help="applied entries between automatic snapshots",
+    )
     return parser
 
 

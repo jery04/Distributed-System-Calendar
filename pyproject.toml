@@ -23,6 +23,10 @@ test = [
 [tool.pytest.ini_options]
 testpaths = ["server/tests"]
 addopts = "-q"
+markers = [
+  "integration: native runtime tests that spawn real replica processes",
+  "slow: tests that deliberately run for tens of seconds",
+]
 
 [tool.setuptools.packages.find]
 include = ["pkg*", "server*", "client*"]

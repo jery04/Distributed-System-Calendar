@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Protocol, Tuple
 
 from .consensus.clock import RealClock
-from .consensus.node import RaftNode, Role
+from .consensus.node import DEFAULT_SNAPSHOT_THRESHOLD, RaftNode, Role
 from .consensus.storage import SQLiteStorage
 from .raft_placement import placement_options
 from .raft_startup import create_named_actor
@@ -89,6 +89,7 @@ class RaftReplica:
         heartbeat_interval: float = DEFAULT_HEARTBEAT_INTERVAL,
         placement_key: Optional[str] = None,
         transport: Optional[ReplicaTransport] = None,
+        snapshot_threshold: int = DEFAULT_SNAPSHOT_THRESHOLD,
     ) -> None:
         """Initialize the instance and its required state."""
         self.state = state_factory()
@@ -108,6 +109,7 @@ class RaftReplica:
             storage=self.storage,
             snapshot_provider=self.state.snapshot,
             snapshot_restorer=self.state.restore,
+            snapshot_threshold=snapshot_threshold,
         )
         self._next_expiration_check = 0.0
 

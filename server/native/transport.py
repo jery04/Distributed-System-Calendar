@@ -56,6 +56,7 @@ class NativeTransport:
         self._failures: Dict[str, int] = {}
         self._blocked_until: Dict[str, float] = {}
         self._lock = threading.Lock()
+        self.error_count = 0
         # Ignore HTTP(S)_PROXY: Raft peers are addressed directly.
         self._opener = urllib.request.build_opener(
             urllib.request.ProxyHandler({})
@@ -66,6 +67,7 @@ class NativeTransport:
         now = time.monotonic()
         with self._lock:
             if self._blocked_until.get(target, 0.0) > now:
+                self.error_count += 1
                 raise TransportError(
                     f"raft: target {target} is marked as down"
                 )
@@ -73,6 +75,7 @@ class NativeTransport:
         address = self.peers.get(target)
         if address is None:
             self._register_failure(target, now)
+            self._record_error()
             raise TransportError(
                 f"raft: message from {source} to {target} dropped: "
                 f"unknown peer {target!r}"
@@ -82,6 +85,7 @@ class NativeTransport:
             payload = encode(message)
         except CodecError as exc:
             self._register_failure(target, now)
+            self._record_error()
             raise TransportError(
                 f"raft: message from {source} to {target} dropped: {exc}"
             ) from exc
@@ -100,6 +104,7 @@ class NativeTransport:
                 reply_body = response.read()
         except Exception as exc:
             self._register_failure(target, now)
+            self._record_error()
             raise TransportError(
                 f"raft: message from {source} to {target} dropped: {exc!r}"
             ) from exc
@@ -108,6 +113,7 @@ class NativeTransport:
             reply = decode(reply_body)
         except CodecError as exc:
             self._register_failure(target, now)
+            self._record_error()
             raise TransportError(
                 f"raft: message from {source} to {target} dropped: {exc}"
             ) from exc
@@ -120,6 +126,16 @@ class NativeTransport:
         with self._lock:
             self._failures.pop(target, None)
             self._blocked_until.pop(target, None)
+
+    def reset_metrics(self) -> None:
+        """Reset the transport error counter."""
+        with self._lock:
+            self.error_count = 0
+
+    def _record_error(self) -> None:
+        """Count one raised TransportError."""
+        with self._lock:
+            self.error_count += 1
 
     def _register_failure(self, target: str, now: float) -> None:
         """Count one failure and enter cooldown at the threshold."""

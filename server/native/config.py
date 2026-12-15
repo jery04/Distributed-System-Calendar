@@ -12,6 +12,15 @@ DEFAULT_DATA_DIR = "data/raft"
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8090
 DEFAULT_TICK_INTERVAL = 0.05
+DEFAULT_ELECTION_TIMEOUT_LOW = 0.5
+DEFAULT_ELECTION_TIMEOUT_HIGH = 1.5
+DEFAULT_HEARTBEAT_INTERVAL = 0.05
+DEFAULT_SNAPSHOT_THRESHOLD = 1000
+
+ENV_ELECTION_TIMEOUT_LOW = "SDCAL_REPLICA_ELECTION_TIMEOUT_LOW"
+ENV_ELECTION_TIMEOUT_HIGH = "SDCAL_REPLICA_ELECTION_TIMEOUT_HIGH"
+ENV_HEARTBEAT_INTERVAL = "SDCAL_REPLICA_HEARTBEAT_INTERVAL"
+ENV_SNAPSHOT_THRESHOLD = "SDCAL_REPLICA_SNAPSHOT_THRESHOLD"
 
 _REPLICA_ID = re.compile(r"n[0-9]+")
 
@@ -26,6 +35,10 @@ class ReplicaConfig:
     host: str
     port: int
     tick_interval: float
+    election_timeout_low: float = DEFAULT_ELECTION_TIMEOUT_LOW
+    election_timeout_high: float = DEFAULT_ELECTION_TIMEOUT_HIGH
+    heartbeat_interval: float = DEFAULT_HEARTBEAT_INTERVAL
+    snapshot_threshold: int = DEFAULT_SNAPSHOT_THRESHOLD
 
     @property
     def db_path(self) -> Path:
@@ -61,6 +74,10 @@ def build_config(
     host: Any,
     port: Any,
     tick_interval: Any,
+    election_timeout_low: Any = DEFAULT_ELECTION_TIMEOUT_LOW,
+    election_timeout_high: Any = DEFAULT_ELECTION_TIMEOUT_HIGH,
+    heartbeat_interval: Any = DEFAULT_HEARTBEAT_INTERVAL,
+    snapshot_threshold: Any = DEFAULT_SNAPSHOT_THRESHOLD,
 ) -> ReplicaConfig:
     """Validate and normalize the configuration of a native replica."""
     if not isinstance(replica_id, str) or not _REPLICA_ID.fullmatch(replica_id):
@@ -89,13 +106,28 @@ def build_config(
         or port > 65535
     ):
         raise ValueError("raft: replica port must be between 1 and 65535")
+    tick = _positive_float_setting(tick_interval, "replica tick interval")
+    low = _positive_float_setting(
+        election_timeout_low, "replica election timeout low"
+    )
+    high = _positive_float_setting(
+        election_timeout_high, "replica election timeout high"
+    )
+    if high < low:
+        raise ValueError(
+            "raft: replica election timeout high must be >= low"
+        )
+    heartbeat = _positive_float_setting(
+        heartbeat_interval, "replica heartbeat interval"
+    )
     if (
-        not isinstance(tick_interval, (int, float))
-        or isinstance(tick_interval, bool)
-        or not math.isfinite(tick_interval)
-        or tick_interval <= 0
+        not isinstance(snapshot_threshold, int)
+        or isinstance(snapshot_threshold, bool)
+        or snapshot_threshold < 1
     ):
-        raise ValueError("raft: replica tick interval must be positive")
+        raise ValueError(
+            "raft: replica snapshot threshold must be a positive integer"
+        )
 
     return ReplicaConfig(
         replica_id=replica_id,
@@ -103,7 +135,11 @@ def build_config(
         data_dir=Path(data_dir).expanduser().resolve(),
         host=host,
         port=port,
-        tick_interval=float(tick_interval),
+        tick_interval=tick,
+        election_timeout_low=low,
+        election_timeout_high=high,
+        heartbeat_interval=heartbeat,
+        snapshot_threshold=snapshot_threshold,
     )
 
 
@@ -135,15 +171,46 @@ def config_from_args(
         or DEFAULT_HOST
     )
 
-    raw_port = getattr(args, "port", None)
-    if raw_port is None:
-        raw_port = env.get("SDCAL_REPLICA_PORT", DEFAULT_PORT)
+    raw_port = _setting(args, env, "port", "SDCAL_REPLICA_PORT", DEFAULT_PORT)
     port = _parse_int(raw_port, "replica port")
 
-    raw_tick = getattr(args, "tick_interval", None)
-    if raw_tick is None:
-        raw_tick = env.get("SDCAL_REPLICA_TICK_INTERVAL", DEFAULT_TICK_INTERVAL)
+    raw_tick = _setting(
+        args, env, "tick_interval", "SDCAL_REPLICA_TICK_INTERVAL",
+        DEFAULT_TICK_INTERVAL,
+    )
     tick_interval = _parse_float(raw_tick, "replica tick interval")
+
+    raw_low = _setting(
+        args, env, "election_timeout_low", ENV_ELECTION_TIMEOUT_LOW,
+        DEFAULT_ELECTION_TIMEOUT_LOW,
+    )
+    election_timeout_low = _parse_float(
+        raw_low, "replica election timeout low"
+    )
+
+    raw_high = _setting(
+        args, env, "election_timeout_high", ENV_ELECTION_TIMEOUT_HIGH,
+        DEFAULT_ELECTION_TIMEOUT_HIGH,
+    )
+    election_timeout_high = _parse_float(
+        raw_high, "replica election timeout high"
+    )
+
+    raw_heartbeat = _setting(
+        args, env, "heartbeat_interval", ENV_HEARTBEAT_INTERVAL,
+        DEFAULT_HEARTBEAT_INTERVAL,
+    )
+    heartbeat_interval = _parse_float(
+        raw_heartbeat, "replica heartbeat interval"
+    )
+
+    raw_threshold = _setting(
+        args, env, "snapshot_threshold", ENV_SNAPSHOT_THRESHOLD,
+        DEFAULT_SNAPSHOT_THRESHOLD,
+    )
+    snapshot_threshold = _parse_int(
+        raw_threshold, "replica snapshot threshold"
+    )
 
     return build_config(
         replica_id=replica_id,
@@ -152,7 +219,37 @@ def config_from_args(
         host=host,
         port=port,
         tick_interval=tick_interval,
+        election_timeout_low=election_timeout_low,
+        election_timeout_high=election_timeout_high,
+        heartbeat_interval=heartbeat_interval,
+        snapshot_threshold=snapshot_threshold,
     )
+
+
+def _setting(
+    args: Any,
+    env: Mapping[str, str],
+    attribute: str,
+    env_name: str,
+    default: Any,
+) -> Any:
+    """Read one CLI value, falling back to the environment and default."""
+    value = getattr(args, attribute, None)
+    if value is None:
+        value = env.get(env_name, default)
+    return value
+
+
+def _positive_float_setting(value: Any, field: str) -> float:
+    """Validate a finite positive float setting."""
+    if (
+        not isinstance(value, (int, float))
+        or isinstance(value, bool)
+        or not math.isfinite(value)
+        or value <= 0
+    ):
+        raise ValueError(f"raft: {field} must be positive")
+    return float(value)
 
 
 def _parse_int(value: Any, field: str) -> int:
