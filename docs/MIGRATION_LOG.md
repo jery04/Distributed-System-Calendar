@@ -741,6 +741,29 @@ numbers below are reproducible.
    database, `InstallSnapshot` to a lagging replica, `sender_id`+`msg_id`
    dedupe, five 30 s quiet windows, and the two stress scenarios.
 
+### Stale-response cases covered by `test_raft_deferred.py`
+
+| Required case | Test |
+| --- | --- |
+| Late `AppendEntriesResponse` with an old term | `test_late_append_entries_response_with_old_term_is_discarded` |
+| Late reply carrying the **current** term after leadership was lost and won back | `test_late_reply_after_a_leadership_cycle_cannot_commit_an_old_term_entry` |
+| Late reply after `next_index`/`match_index` changed, or after the log was truncated | `test_late_success_does_not_rewind_match_or_next_index`, `test_stale_replication_reply_does_not_commit_a_replaced_entry`, `test_mismatched_reply_queues_exactly_one_retry` |
+| Late `InstallSnapshot` reply | `test_late_install_snapshot_reply_is_discarded_after_step_down`, `test_install_snapshot_reply_advances_and_queues_the_append` |
+| `commit_index` only advances over entries of the current term | `test_late_reply_after_a_leadership_cycle_cannot_commit_an_old_term_entry`, `test_stale_replication_reply_does_not_commit_a_replaced_entry` |
+| An inbound message that changes state while the tick is sending | `test_incoming_message_during_a_send_discards_the_stale_reply` (node level) and `test_runtime_releases_the_lock_while_sending_rpcs` (runtime level) |
+
+Additional guards in the same file: deferred `tick()` never calls the transport,
+a leader queues one heartbeat per peer, a newer term in a late reply steps the
+leader down, a late pre-vote reply cannot revive an abandoned candidacy, and an
+old-term vote reply cannot elect a candidate.
+
+Writing the `next_index`/`match_index` case exposed a real defect: a duplicate
+success reply from an earlier attempt in the same term rewound
+`_match_index[peer]` and `_next_index[peer]`, discarding progress and forcing
+needless resends. `_apply_append_entries_response` now keeps both monotonic
+within a term (`max()` on the stored match index and on the next index), which
+is what the retry loop implicitly assumed.
+
 ### Scenarios covered
 
 | Scenario | Test |

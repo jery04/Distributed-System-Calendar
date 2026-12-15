@@ -233,3 +233,164 @@ def test_mismatched_reply_queues_exactly_one_retry():
     assert retries[0].peer == "n1"
     assert retries[0].kind == "append_entries"
     assert node._next_index["n1"] == 1
+
+
+def test_late_reply_after_a_leadership_cycle_cannot_commit_an_old_term_entry():
+    """Verify a current-term reply cannot commit an entry from an older term."""
+    node = elect(make_node()[0])
+    first_term = node.current_term
+    node._append_entry({"msg_id": "m1"})
+    node.take_outbound()
+
+    # Lose the leadership and win it back: the new term adds an internal no-op.
+    node._become_follower(first_term + 1)
+    elect(node)
+    assert node.current_term == first_term + 2
+    assert node.log.last_index == 2
+    node.take_outbound()
+
+    for peer in ("n1", "n2"):
+        outcome = node.deliver(
+            peer,
+            "append_entries",
+            AppendEntriesResponse(node.current_term, True, match_index=1),
+        )
+        assert outcome == "ok"
+
+    # Index 1 belongs to the previous term, so matching it is not enough.
+    assert node.commit_index == 0
+    assert node.last_applied == 0
+
+    for peer in ("n1", "n2"):
+        node.deliver(
+            peer,
+            "append_entries",
+            AppendEntriesResponse(node.current_term, True, match_index=2),
+        )
+    assert node.commit_index == 2
+
+
+def test_late_success_does_not_rewind_match_or_next_index():
+    """Verify a duplicate old success cannot undo replication progress."""
+    node = elect(make_node()[0])
+    term = node.current_term
+    node._append_entry({"msg_id": "m1"})
+    node.take_outbound()
+
+    node.deliver(
+        "n1", "append_entries", AppendEntriesResponse(term, True, match_index=1)
+    )
+    assert node._match_index["n1"] == 1
+    assert node._next_index["n1"] == 2
+
+    # The peer reported a conflict and the leader lowered next_index, then a
+    # duplicate of the first success arrives with an older match_index.
+    node._next_index["n1"] = 1
+    outcome = node.deliver(
+        "n1", "append_entries", AppendEntriesResponse(term, True, match_index=0)
+    )
+
+    assert outcome == "ok"
+    assert node._match_index["n1"] == 1
+    assert node._next_index["n1"] == 1
+
+    # A fresh success restores the normal progress pair.
+    node.deliver(
+        "n1", "append_entries", AppendEntriesResponse(term, True, match_index=1)
+    )
+    assert node._match_index["n1"] == 1
+    assert node._next_index["n1"] == 2
+
+
+def test_late_install_snapshot_reply_is_discarded_after_step_down():
+    """Verify a snapshot reply from a previous term cannot move progress."""
+    from server.ray_app.consensus.log import RaftLog
+    from server.ray_app.consensus.messages import InstallSnapshotResponse
+
+    node = elect(make_node()[0])
+    term = node.current_term
+    node.log = RaftLog(snapshot_index=3, snapshot_term=1)
+    node.commit_index = 3
+    node.last_applied = 3
+    node._snapshot_data = b"snapshot"
+    node._next_index["n1"] = 1
+    node._match_index["n1"] = 0
+
+    node._replicate("n1")
+    outbound = node.take_outbound()
+    assert len(outbound) == 1
+    assert outbound[0].kind == "install_snapshot"
+
+    node._become_follower(term + 1)
+    outcome = node.deliver(
+        "n1", "install_snapshot", InstallSnapshotResponse(term, True)
+    )
+
+    assert outcome == "stop"
+    assert node._match_index["n1"] == 0
+    assert node._next_index["n1"] == 1
+    assert node.commit_index == 3
+
+
+def test_install_snapshot_reply_advances_and_queues_the_append():
+    """Verify a successful snapshot reply moves progress to the next index."""
+    from server.ray_app.consensus.log import RaftLog
+    from server.ray_app.consensus.messages import InstallSnapshotResponse
+
+    node = elect(make_node()[0])
+    term = node.current_term
+    node.log = RaftLog(snapshot_index=3, snapshot_term=1)
+    node.commit_index = 3
+    node.last_applied = 3
+    node._snapshot_data = b"snapshot"
+    node._next_index["n1"] = 1
+    node._match_index["n1"] = 0
+    node._replicate("n1")
+    node.take_outbound()
+
+    outcome = node.deliver(
+        "n1", "install_snapshot", InstallSnapshotResponse(term, True)
+    )
+
+    assert outcome == "ok"
+    assert node._next_index["n1"] == 4
+    assert node._match_index["n1"] == 3
+    followup = node.take_outbound()
+    assert len(followup) == 1
+    assert followup[0].kind == "append_entries"
+    assert followup[0].message.prev_log_index == 3
+
+
+def test_incoming_message_during_a_send_discards_the_stale_reply():
+    """Verify a new leader that appears mid-send invalidates the in-flight reply."""
+    node = elect(make_node()[0])
+    term = node.current_term
+    node._append_entry({"msg_id": "m1"})
+    outbound = node.take_outbound()
+    assert outbound
+
+    # While the messages are in flight, a higher-term leader wins the election.
+    node.handle_append_entries(
+        AppendEntries(
+            term=term + 1,
+            leader_id="n2",
+            prev_log_index=0,
+            prev_log_term=0,
+            entries=[],
+            leader_commit=0,
+        )
+    )
+    assert node.role is Role.FOLLOWER
+    assert node.current_term == term + 1
+
+    for item in outbound:
+        outcome = node.deliver(
+            item.peer,
+            item.kind,
+            AppendEntriesResponse(term, True, match_index=1),
+        )
+        assert outcome == "stop"
+
+    assert node.commit_index == 0
+    assert node._match_index["n1"] == 0
+    assert node.take_outbound() == []

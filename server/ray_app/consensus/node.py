@@ -562,8 +562,15 @@ class RaftNode:
         if self.role is not Role.LEADER or response.term != self.current_term:
             return "stop"
         if response.success:
-            self._match_index[peer] = response.match_index
-            self._next_index[peer] = response.match_index + 1
+            # A duplicate reply from an earlier attempt in the same term must
+            # not move replication progress backwards: match_index is
+            # monotonic within a term.
+            matched = response.match_index
+            if matched > self._match_index.get(peer, 0):
+                self._match_index[peer] = matched
+            self._next_index[peer] = max(
+                self._next_index.get(peer, 1), matched + 1
+            )
             self._advance_commit()
             return "ok"
         current_next = self._next_index.get(peer, 1)
