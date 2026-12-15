@@ -33,6 +33,7 @@ class ReplicaMetrics:
         self._tick_wait: List[float] = []
         self._tick_held: List[float] = []
         self._rpc_wait: List[float] = []
+        self._heartbeat_gaps: List[float] = []
         self.term_changes = 0
         self.leader_changes = 0
         self.term: Optional[int] = None
@@ -51,6 +52,11 @@ class ReplicaMetrics:
         """Record how long an incoming RPC waited for the consensus lock."""
         with self._lock:
             self._rpc_wait.append(wait)
+
+    def record_heartbeat_gap(self, gap: float) -> None:
+        """Record the time between two consecutive AppendEntries arrivals."""
+        with self._lock:
+            self._heartbeat_gaps.append(gap)
 
     def observe(self, term: int, leader_id: Optional[str], role: str) -> None:
         """Observe consensus state and count term or leader transitions."""
@@ -71,6 +77,7 @@ class ReplicaMetrics:
             self._tick_wait.clear()
             self._tick_held.clear()
             self._rpc_wait.clear()
+            self._heartbeat_gaps.clear()
             self.term_changes = 0
             self.leader_changes = 0
 
@@ -82,6 +89,7 @@ class ReplicaMetrics:
                 "tick_lock_wait": _summary(self._tick_wait),
                 "tick_lock_held": _summary(self._tick_held),
                 "rpc_lock_wait": _summary(self._rpc_wait),
+                "heartbeat_gap": _summary(self._heartbeat_gaps),
                 "term_changes": self.term_changes,
                 "leader_changes": self.leader_changes,
                 "term": self.term,

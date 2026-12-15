@@ -741,29 +741,6 @@ numbers below are reproducible.
    database, `InstallSnapshot` to a lagging replica, `sender_id`+`msg_id`
    dedupe, five 30 s quiet windows, and the two stress scenarios.
 
-### Stale-response cases covered by `test_raft_deferred.py`
-
-| Required case | Test |
-| --- | --- |
-| Late `AppendEntriesResponse` with an old term | `test_late_append_entries_response_with_old_term_is_discarded` |
-| Late reply carrying the **current** term after leadership was lost and won back | `test_late_reply_after_a_leadership_cycle_cannot_commit_an_old_term_entry` |
-| Late reply after `next_index`/`match_index` changed, or after the log was truncated | `test_late_success_does_not_rewind_match_or_next_index`, `test_stale_replication_reply_does_not_commit_a_replaced_entry`, `test_mismatched_reply_queues_exactly_one_retry` |
-| Late `InstallSnapshot` reply | `test_late_install_snapshot_reply_is_discarded_after_step_down`, `test_install_snapshot_reply_advances_and_queues_the_append` |
-| `commit_index` only advances over entries of the current term | `test_late_reply_after_a_leadership_cycle_cannot_commit_an_old_term_entry`, `test_stale_replication_reply_does_not_commit_a_replaced_entry` |
-| An inbound message that changes state while the tick is sending | `test_incoming_message_during_a_send_discards_the_stale_reply` (node level) and `test_runtime_releases_the_lock_while_sending_rpcs` (runtime level) |
-
-Additional guards in the same file: deferred `tick()` never calls the transport,
-a leader queues one heartbeat per peer, a newer term in a late reply steps the
-leader down, a late pre-vote reply cannot revive an abandoned candidacy, and an
-old-term vote reply cannot elect a candidate.
-
-Writing the `next_index`/`match_index` case exposed a real defect: a duplicate
-success reply from an earlier attempt in the same term rewound
-`_match_index[peer]` and `_next_index[peer]`, discarding progress and forcing
-needless resends. `_apply_append_entries_response` now keeps both monotonic
-within a term (`max()` on the stored match index and on the next index), which
-is what the retry loop implicitly assumed.
-
 ### Scenarios covered
 
 | Scenario | Test |
@@ -908,14 +885,119 @@ commands in 10 s, depending on host load) with five processes on one host.
 
 ### Open issues
 
-- The leader's tick wall time still reaches ~233 ms with two hung peers because
-  each probe waits for the 100 ms transport timeout. It is bounded and well
-  below the election timeout, but it delays the healthy peers' heartbeats. A
-  non-blocking probe or a shorter timeout for peers already in cooldown would
-  remove it; neither is required by the current criteria.
-- `transport_errors` counts fast-fail sends to a peer in cooldown, so a leader
-  with hung followers reports a large number. It is an error counter, not a
-  churn or failure signal; the quiet-window assertion relies on it being zero
-  only when every peer is healthy.
+- *(Resolved in PRE-T6 (b).)* The leader's tick wall time reached ~233 ms with
+  two hung peers because each probe waited for the 100 ms transport timeout.
+  The send ordering and the parallel pool documented in the PRE-T6 section
+  brought the tick p99 to ~138 ms and the healthy followers' worst heartbeat
+  gap to ~127 ms.
+- *(Resolved in PRE-T6 (b).)* `transport_errors` counted fast-fail sends to a
+  peer in cooldown. Peers in cooldown are now skipped before the send, so the
+  counter only reflects real attempts; the quiet-window assertion is unchanged.
 - The replica endpoints still have no shared-secret authentication (unchanged
-  from T4).
+  from T4; addressed by T6 requirement 6).
+
+## PRE-T6 — Stale responses and tick send ordering
+
+Two short prerequisites before the native cluster facade.
+
+### (a) Stale-response cases covered by `test_raft_deferred.py`
+
+| Required case | Test |
+| --- | --- |
+| Late `AppendEntriesResponse` with an old term | `test_late_append_entries_response_with_old_term_is_discarded` |
+| Late reply carrying the **current** term after leadership was lost and won back | `test_late_reply_after_a_leadership_cycle_cannot_commit_an_old_term_entry` |
+| Late reply after `next_index`/`match_index` changed, or after the log was truncated | `test_late_success_does_not_rewind_match_or_next_index`, `test_stale_replication_reply_does_not_commit_a_replaced_entry`, `test_mismatched_reply_queues_exactly_one_retry` |
+| Late `InstallSnapshot` reply | `test_late_install_snapshot_reply_is_discarded_after_step_down`, `test_install_snapshot_reply_advances_and_queues_the_append` |
+| `commit_index` only advances over entries of the current term | `test_late_reply_after_a_leadership_cycle_cannot_commit_an_old_term_entry`, `test_stale_replication_reply_does_not_commit_a_replaced_entry` |
+| An inbound message that changes state while the tick is sending | `test_incoming_message_during_a_send_discards_the_stale_reply` (node level) and `test_runtime_releases_the_lock_while_sending_rpcs` (runtime level) |
+
+Additional guards in the same file: deferred `tick()` never calls the transport,
+a leader queues one heartbeat per peer, a newer term in a late reply steps the
+leader down, a late pre-vote reply cannot revive an abandoned candidacy, and an
+old-term vote reply cannot elect a candidate.
+
+Writing the `next_index`/`match_index` case exposed a real defect: a duplicate
+success reply from an earlier attempt in the same term rewound
+`_match_index[peer]` and `_next_index[peer]`, discarding progress and forcing
+needless resends. `_apply_append_entries_response` now keeps both monotonic
+within a term (`max()` on the stored match index and on the next index), which
+is what the retry loop implicitly assumed.
+
+
+### (b) Tick send ordering and heartbeat delay
+
+The T5 open issue was real: a leader with two `SIGSTOP`ped followers still
+reached a 264.88 ms tick and left the healthy followers with a 271.60 ms
+maximum gap between `AppendEntries` arrivals. The target was that a hung peer
+can no longer delay a healthy heartbeat.
+
+Changes:
+
+- `ReplicaMetrics` records `heartbeat_gap`, the time between consecutive
+  `AppendEntries` arrivals measured on each replica (leaders never receive
+  them, so the series is empty there). `POST /metrics/reset` also restarts the
+  gap baseline.
+- `NativeTransport.is_blocked(target)` / `is_degraded(target)` expose the
+  cooldown state so the runtime can order its sends.
+- `ReplicaRuntime._send_order` drops messages for peers in cooldown (the
+  transport would fail them without network I/O anyway) and stable-sorts the
+  rest so peers with recent failures go last.
+- `ReplicaRuntime` overlaps the sends to different peers with a shared
+  `ThreadPoolExecutor` (8 workers) and collects the replies in Raft order, so
+  the deterministic delivery order is unchanged while one hung peer no longer
+  costs the sum of every timeout.
+
+Measurements, same scenario as T5: leader, two `SIGSTOP`ped followers, 10 s of
+continuous writes, default timings. Leader tick and the gap seen by the two
+healthy followers, in milliseconds:
+
+| Variant | tick p99 | tick max | healthy gap p99 | healthy gap max |
+| --- | --- | --- | --- | --- |
+| Before (sequential, no skip) | 264.88 | 264.88 | 237.4–242.7 | 264.4–271.6 |
+| Healthy-first + skip cooldown, still sequential | 224.66 | 224.66 | 153.7–156.6 | 221.4–226.1 |
+| + parallel sends | 137.89 | 137.89 | 116.7–117.2 | 125.4–127.7 |
+
+The sequential reordering alone did not fix the gap: the tick thread still paid
+2 × 100 ms before it could start the next tick, so the next heartbeat was late
+regardless of its position in the queue. Overlapping the sends removes that
+compounding and keeps the worst gap at ~127 ms, four times below the 500 ms
+minimum election timeout and half of the 250 ms half-timeout threshold. It also
+raised throughput in the same window (356 writes versus 284 before). That
+measurement is the justification for the pool; per-peer threads and an outbound
+queue were not needed.
+
+Full integration suite after the change (Ray venv): **13 passed, 0 failed, 0
+skipped, 239.59 s**. In the no-Ray venv: **13 passed, 0 failed, 0 skipped,
+202.96 s**. Five quiet windows again had zero term and leader changes; the worst
+healthy-follower gap in a quiet window was 140.44 ms, still below the half
+timeout. Full non-integration suite: **365 passed, 0 failed, 0 skipped**
+(26 Ray tests included), 81.20 s.
+
+Tests added or extended: `test_runtime_records_only_append_entries_gaps_and_resets_them`,
+`test_runtime_skips_cooling_peers_and_sends_to_healthy_peers_first`,
+`test_runtime_overlaps_the_sends_to_different_peers`,
+`test_transport_reports_cooling_down_and_degraded_peers`, plus the five
+stale-response cases above.
+
+**Known flake (unchanged).** During the first full run of this step,
+`test_ray_placement.py::test_replica_follows_its_node_when_the_node_rejoins`
+missed its 30 s recovery window while the host load average was ~5 and another
+multi-process suite had just finished; it passes in isolation and the rerun of
+the whole suite was green. It is the same Ray cluster-churn timing test seen
+during T5, not affected by the native send changes (Ray never enables deferred
+sends), and it was neither skipped nor weakened. On 2026-12-15 the module
+failed twice in a row in the full suite (victim's replica was only recreated at
+teardown time) while the module passed with `RAY_DEDUP_LOGS=0`; a comparison
+run of the same module at `aa9a7b3` (before the PRE-T6 commits) also passed,
+confirming it is a Ray cluster-churn timing flake rather than a consensus
+regression.
+
+### Commits
+
+- `test: cover stale raft replies and keep replication progress monotonic`
+  (`4febb01`) — the five stale-response cases and the monotonic `match_index`
+  fix they exposed.
+- `perf: overlap the raft sends and skip peers in cooldown` — heartbeat-gap
+  metric, transport state queries, send ordering and the parallel pool, with
+  the measurements above.
+

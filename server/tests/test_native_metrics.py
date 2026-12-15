@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from server.native.metrics import ReplicaMetrics
 from server.native.replica import ReplicaRuntime, create_replica_app
 from server.ray_app.consensus.codec import encode
-from server.ray_app.consensus.messages import PreVote, PreVoteResponse
+from server.ray_app.consensus.messages import AppendEntries, PreVote, PreVoteResponse
 from server.ray_app.consensus.node import NotLeaderError
 
 
@@ -454,3 +454,99 @@ def test_runtime_propose_returns_the_result_delivered_by_the_round():
     runtime = ReplicaRuntime(replica, replica_id="n0", tick_interval=0.5)
 
     assert runtime.propose({"msg_id": "m1"}) == {"code": 200}
+
+
+def test_runtime_records_only_append_entries_gaps_and_resets_them():
+    """Verify heartbeat gaps are measured between AppendEntries only."""
+    replica = InstrumentedReplica()
+    runtime = ReplicaRuntime(replica, replica_id="n0", tick_interval=0.5)
+
+    runtime.handle_message(AppendEntries(1, "n1", 0, 0))
+    time.sleep(0.05)
+    runtime.handle_message(AppendEntries(1, "n1", 0, 0))
+    runtime.handle_message(PreVote(1, "n1", 0, 0))
+
+    snapshot = runtime.metrics_snapshot()
+    assert snapshot["heartbeat_gap"]["count"] == 1
+    assert 0.02 <= snapshot["heartbeat_gap"]["max"] < 0.5
+
+    runtime.reset_metrics()
+    assert runtime.metrics_snapshot()["heartbeat_gap"]["count"] == 0
+
+    # The first message after a reset starts a new baseline.
+    runtime.handle_message(AppendEntries(1, "n1", 0, 0))
+    assert runtime.metrics_snapshot()["heartbeat_gap"]["count"] == 0
+
+
+class MultiPeerReplica(DeferredReplica):
+    """Replica double that queues one message per peer with a send delay."""
+
+    def __init__(self, peers, blocked=(), degraded=(), delay=0.0):
+        """Configure the peer list, transport state and artificial delay."""
+        super().__init__()
+        self.peers = list(peers)
+        self.sent = []
+        self.delay = delay
+        self.sent_lock = threading.Lock()
+        self.transport = SimpleNamespace(
+            error_count=0,
+            is_blocked=lambda peer: peer in blocked,
+            is_degraded=lambda peer: peer in degraded,
+        )
+
+    def tick(self):
+        """Queue one AppendEntries message for every configured peer."""
+        self.outbound.extend(
+            SimpleNamespace(peer=peer, kind="append_entries")
+            for peer in self.peers
+        )
+
+    def send_outbound(self, message):
+        """Record the send, optionally hold it, and return the reply."""
+        with self.sent_lock:
+            self.sent.append(message.peer)
+        if self.delay:
+            time.sleep(self.delay)
+        return self.reply
+
+
+def test_runtime_skips_cooling_peers_and_sends_to_healthy_peers_first():
+    """Verify cooldown peers are skipped and failed peers go last."""
+    replica = MultiPeerReplica(
+        peers=["blocked", "slow", "healthy-1", "healthy-2"],
+        blocked={"blocked"},
+        degraded={"slow"},
+    )
+    runtime = ReplicaRuntime(replica, replica_id="n0", tick_interval=0.5)
+
+    outbound = [
+        SimpleNamespace(peer=peer, kind="append_entries")
+        for peer in replica.peers
+    ]
+    ordered = runtime._send_order(outbound)
+    assert [message.peer for message in ordered] == [
+        "healthy-1",
+        "healthy-2",
+        "slow",
+    ]
+
+    runtime.tick()
+
+    assert set(replica.sent) == {"slow", "healthy-1", "healthy-2"}
+    assert "blocked" not in replica.sent
+    assert {peer for peer, _, _ in replica.deliveries} == set(replica.sent)
+
+
+def test_runtime_overlaps_the_sends_to_different_peers():
+    """Verify concurrent sends keep a hung peer from delaying the others."""
+    replica = MultiPeerReplica(peers=["n1", "n2", "n3"], delay=0.2)
+    runtime = ReplicaRuntime(replica, replica_id="n0", tick_interval=0.5)
+
+    started = time.monotonic()
+    runtime.tick()
+    elapsed = time.monotonic() - started
+
+    # Three sequential 0.2 s sends would need 0.6 s; overlapping them does not.
+    assert elapsed < 0.45, f"tick took {elapsed:.3f}s, sends were not overlapped"
+    assert set(replica.sent) == {"n1", "n2", "n3"}
+    assert len(replica.deliveries) == 3

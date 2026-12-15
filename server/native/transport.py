@@ -132,6 +132,18 @@ class NativeTransport:
         with self._lock:
             self.error_count = 0
 
+    def is_blocked(self, target: str) -> bool:
+        """Report whether ``target`` is currently in its failure cooldown."""
+        with self._lock:
+            return self._blocked_until.get(target, 0.0) > time.monotonic()
+
+    def is_degraded(self, target: str) -> bool:
+        """Report whether ``target`` is cooling down or has recent failures."""
+        with self._lock:
+            if self._blocked_until.get(target, 0.0) > time.monotonic():
+                return True
+            return self._failures.get(target, 0) > 0
+
     def _record_error(self) -> None:
         """Count one raised TransportError."""
         with self._lock:

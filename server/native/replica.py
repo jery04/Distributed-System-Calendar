@@ -2,12 +2,14 @@
 
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 from fastapi import Body, FastAPI, HTTPException, Response
 
 from server.ray_app.consensus.codec import CodecError, decode, encode
+from server.ray_app.consensus.messages import AppendEntries
 from server.ray_app.consensus.node import NotLeaderError
 from server.ray_app.consensus.transport import TransportError
 from server.ray_app.logging_config import get_logger
@@ -18,6 +20,7 @@ from .metrics import ReplicaMetrics
 from .transport import transport_from_environment
 
 MAX_ROUNDS = 8
+MAX_SEND_WORKERS = 8
 
 
 class ReplicaRuntime:
@@ -39,6 +42,9 @@ class ReplicaRuntime:
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._closed = False
+        self._last_heartbeat: Optional[float] = None
+        self._pool: Optional[ThreadPoolExecutor] = None
+        self._pool_lock = threading.Lock()
         self.metrics = ReplicaMetrics()
         self.logger = get_logger("raft.replica")
         enable = getattr(replica, "enable_deferred_sends", None)
@@ -94,6 +100,11 @@ class ReplicaRuntime:
         started = time.monotonic()
         with self._lock:
             self.metrics.record_rpc_wait(time.monotonic() - started)
+            if isinstance(message, AppendEntries):
+                previous = self._last_heartbeat
+                self._last_heartbeat = started
+                if previous is not None:
+                    self.metrics.record_heartbeat_gap(started - previous)
             try:
                 reply = self.replica.handle_message(message)
                 outbound = self._drain_outbound()
@@ -159,6 +170,7 @@ class ReplicaRuntime:
             reset = getattr(transport, "reset_metrics", None)
             if callable(reset):
                 reset()
+            self._last_heartbeat = None
             self.metrics.reset()
 
     def close(self) -> None:
@@ -175,6 +187,11 @@ class ReplicaRuntime:
                     "replica tick thread did not stop replica_id=%s",
                     self.replica_id,
                 )
+        with self._pool_lock:
+            pool = self._pool
+            self._pool = None
+        if pool is not None:
+            pool.shutdown(wait=False, cancel_futures=True)
         with self._lock:
             self.replica.close()
 
@@ -190,10 +207,19 @@ class ReplicaRuntime:
         rounds = 0
         while outbound and rounds < MAX_ROUNDS:
             rounds += 1
+            sendable = self._send_order(outbound)
+            futures = [
+                (message, self._pool_executor().submit(
+                    self.replica.send_outbound, message
+                ))
+                for message in sendable
+            ]
             deliveries: List[Tuple[str, str, Any]] = []
-            for message in outbound:
+            # Collect in the original order so responses are applied
+            # deterministically even though the HTTP sends overlap.
+            for message, future in futures:
                 try:
-                    response = self.replica.send_outbound(message)
+                    response = future.result()
                 except TransportError:
                     continue
                 deliveries.append((message.peer, message.kind, response))
@@ -206,6 +232,32 @@ class ReplicaRuntime:
                     held += time.monotonic() - acquired
                     self._observe_consensus()
         return held
+
+    def _send_order(self, outbound: List[Any]) -> List[Any]:
+        """Skip peers in cooldown and try healthy peers before failing ones."""
+        transport = getattr(self.replica, "transport", None)
+        blocked = getattr(transport, "is_blocked", None)
+        degraded = getattr(transport, "is_degraded", None)
+        sendable = [
+            message
+            for message in outbound
+            if not (callable(blocked) and blocked(message.peer))
+        ]
+        if callable(degraded):
+            # Stable sort: keep the Raft order inside each priority class and
+            # never let a peer with recent failures delay a healthy heartbeat.
+            sendable.sort(key=lambda message: degraded(message.peer))
+        return sendable
+
+    def _pool_executor(self) -> ThreadPoolExecutor:
+        """Return the shared executor used to overlap outgoing Raft RPCs."""
+        with self._pool_lock:
+            if self._pool is None:
+                self._pool = ThreadPoolExecutor(
+                    max_workers=MAX_SEND_WORKERS,
+                    thread_name_prefix=f"raft-send-{self.replica_id}",
+                )
+            return self._pool
 
     def _observe_consensus(self) -> None:
         """Record the node's term, leader and role for transition metrics."""

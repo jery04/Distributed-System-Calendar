@@ -202,6 +202,36 @@ def test_transport_cools_down_after_two_failures_and_recovers():
         assert peer.snapshot()[0] == 3
 
 
+def test_transport_reports_cooling_down_and_degraded_peers():
+    """Verify the runtime can ask which peers are blocked or failing."""
+    with FakePeer() as peer:
+        peer.status = 500
+        transport = NativeTransport(
+            {"n1": peer.url},
+            timeout=0.2,
+            failure_threshold=2,
+            failure_cooldown=0.2,
+        )
+        assert transport.is_blocked("n1") is False
+        assert transport.is_degraded("n1") is False
+
+        with pytest.raises(TransportError):
+            transport.send("n0", "n1", PreVote(1, "n0", 0, 0))
+        assert transport.is_blocked("n1") is False
+        assert transport.is_degraded("n1") is True
+
+        with pytest.raises(TransportError):
+            transport.send("n0", "n1", PreVote(1, "n0", 0, 0))
+        assert transport.is_blocked("n1") is True
+        assert transport.is_degraded("n1") is True
+
+        time.sleep(0.3)
+        assert transport.is_blocked("n1") is False
+        assert transport.is_degraded("n1") is False
+
+        assert NativeTransport({}).is_degraded("n2") is False
+
+
 def test_success_clears_the_failure_count():
     """Verify that a successful reply resets previous failures."""
     with FakePeer() as peer:
