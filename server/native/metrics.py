@@ -31,7 +31,7 @@ class ReplicaMetrics:
         self._lock = threading.Lock()
         self._tick_total: List[float] = []
         self._tick_wait: List[float] = []
-        self._tick_execution: List[float] = []
+        self._tick_held: List[float] = []
         self._rpc_wait: List[float] = []
         self.term_changes = 0
         self.leader_changes = 0
@@ -40,12 +40,12 @@ class ReplicaMetrics:
         self.role: Optional[str] = None
         self._observed = False
 
-    def record_tick(self, wait: float, execution: float) -> None:
-        """Record one tick's lock wait and execution time."""
+    def record_tick(self, wait: float, held: float, total: float) -> None:
+        """Record one tick's lock wait, lock-held time and wall duration."""
         with self._lock:
             self._tick_wait.append(wait)
-            self._tick_execution.append(execution)
-            self._tick_total.append(wait + execution)
+            self._tick_held.append(held)
+            self._tick_total.append(total)
 
     def record_rpc_wait(self, wait: float) -> None:
         """Record how long an incoming RPC waited for the consensus lock."""
@@ -69,7 +69,7 @@ class ReplicaMetrics:
         with self._lock:
             self._tick_total.clear()
             self._tick_wait.clear()
-            self._tick_execution.clear()
+            self._tick_held.clear()
             self._rpc_wait.clear()
             self.term_changes = 0
             self.leader_changes = 0
@@ -80,7 +80,7 @@ class ReplicaMetrics:
             return {
                 "tick": _summary(self._tick_total),
                 "tick_lock_wait": _summary(self._tick_wait),
-                "tick_execution": _summary(self._tick_execution),
+                "tick_lock_held": _summary(self._tick_held),
                 "rpc_lock_wait": _summary(self._rpc_wait),
                 "term_changes": self.term_changes,
                 "leader_changes": self.leader_changes,

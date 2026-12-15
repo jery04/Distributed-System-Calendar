@@ -159,6 +159,41 @@ class RaftReplica:
         """Propose a command to the Raft leader for replication and commit."""
         return self.node.propose(command)
 
+    def propose_handle(self, command: Dict[str, Any]) -> Tuple[int, int, Any]:
+        """Propose a command and return its index, term and immediate result."""
+        return self.node.propose_handle(command)
+
+    def enable_deferred_sends(self) -> None:
+        """Collect outbound Raft messages so the caller can send them."""
+        self.node.enable_deferred_sends()
+
+    @property
+    def deferred_sends(self) -> bool:
+        """Return whether this replica collects outbound messages."""
+        return self.node.deferred_sends
+
+    def take_outbound(self) -> List[Any]:
+        """Return and clear the messages waiting to be delivered."""
+        return self.node.take_outbound()
+
+    def send_outbound(self, outbound: Any) -> Any:
+        """Deliver one queued outbound message through the transport."""
+        return self.transport.send(
+            self.node.node_id, outbound.peer, outbound.message
+        )
+
+    def deliver(self, peer: str, kind: str, response: Any) -> str:
+        """Apply one peer response captured from a deferred send."""
+        return self.node.deliver(peer, kind, response)
+
+    def deliver_all(self, deliveries: List[Tuple[str, str, Any]]) -> List[str]:
+        """Apply several deferred peer responses in order."""
+        return self.node.deliver_all(deliveries)
+
+    def result_at(self, index: int, term: int) -> Any:
+        """Return the committed result of the entry at ``index``/``term``."""
+        return self.node.result_at(index, term)
+
     def take_snapshot(self) -> bool:
         """Persist a snapshot and compact the covered log prefix."""
         return self.node.take_snapshot()

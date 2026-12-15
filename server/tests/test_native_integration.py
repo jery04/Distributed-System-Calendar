@@ -723,6 +723,8 @@ def test_concurrent_ticks_with_continuous_writes(tmp_path):
         for node_id, snapshot in metrics.items():
             assert snapshot["term_changes"] == 0, snapshot
             assert snapshot["leader_changes"] == 0, snapshot
+            assert snapshot["tick_lock_held"]["p99"] < 0.05, snapshot
+            assert snapshot["rpc_lock_wait"]["p99"] < 0.1, snapshot
 
 
 @pytest.mark.integration
@@ -774,6 +776,11 @@ def test_leader_with_two_hung_followers_keeps_quorum(tmp_path):
         assert cluster.status(leader)["role"] == "leader"
         assert leader_metrics["term_changes"] == 0, leader_metrics
         assert leader_metrics["tick"]["max"] < min(cluster.election_timeout)
+        # The lock is released while RPCs are in flight, so neither the tick's
+        # lock-held time nor the incoming RPC latency may approach the
+        # election timeout, even with two followers unresponsive.
+        assert leader_metrics["tick_lock_held"]["p99"] < 0.05, leader_metrics
+        assert leader_metrics["rpc_lock_wait"]["p99"] < 0.05, leader_metrics
 
         for node_id in hung:
             cluster.resume(node_id)

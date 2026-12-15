@@ -663,3 +663,236 @@ totals). This is the T3 baseline of 311 tests plus the 20 T4 tests. All 26
   trickles bytes could exceed the nominal timeout.
 - The replica endpoints still have no shared-secret authentication. They are
   intended for the internal Docker network and will be hardened in deployment.
+
+## T5 — Non-Ray multi-process integration suite
+
+### Changes
+
+- `server/native/metrics.py` (new) — `ReplicaMetrics` with nearest-rank
+  percentiles for tick wall time, tick lock wait, lock-held time and incoming
+  RPC lock wait, plus term/leader change counters and the transport error count.
+- `server/native/replica.py` — `ReplicaRuntime` now runs a two-phase tick: it
+  builds outbound Raft messages while holding the consensus lock, releases the
+  lock to perform the HTTP sends, and reacquires it to apply the responses.
+  It drives follow-up rounds (conflict retries, snapshot-then-append) the same
+  way. New internal endpoints `GET /metrics`, `POST /metrics/reset`,
+  `POST /propose` and `POST /snapshot`. Every mutation endpoint is a plain
+  `def`, so FastAPI serves it from the worker threadpool instead of the event
+  loop.
+- `server/native/config.py`, `server/cmd/sdcal_replica.py` — configurable
+  election timeout (low/high), heartbeat interval and snapshot threshold, via
+  CLI or `SDCAL_REPLICA_*` environment variables, still defaulting to the
+  production values.
+- `server/native/transport.py` — `error_count` / `reset_metrics()` so a test
+  window can count `TransportError`s per replica.
+- `server/ray_app/consensus/node.py` — deferred-send mode: `enable_deferred_sends`,
+  `take_outbound`, `deliver`, `deliver_all`, `propose_handle` and `result_at`.
+  With the mode off (Ray) the code path is unchanged; with it on, `tick()`,
+  `propose()` and the replication loop enqueue `Outbound(peer, message, kind)`
+  instead of calling the transport. Late responses are revalidated by the same
+  handlers (`term`/role checks), and a stale reply returns `stop` without
+  touching `match_index`, `commit_index` or the term.
+- `server/ray_app/raft_actor.py` — `snapshot_threshold` passthrough and the
+  deferred-send helpers used by the native runtime.
+- `pyproject.toml` — `integration` and `slow` markers.
+- Tests: `server/tests/test_native_integration.py` (multi-process harness),
+  `server/tests/test_raft_deferred.py` (stale-response revalidation),
+  `server/tests/test_native_metrics.py` (metrics, endpoints, threadpool
+  serving, lock release while sending).
+
+### Harness
+
+`NativeCluster` launches real `python -m server.cmd.sdcal_replica` processes
+with dynamic loopback ports, a per-test temporary directory and one SQLite file
+per replica. It never imports Ray; the replica entrypoint only pulls
+`server.ray_app.raft_actor`, which degrades to `ray = None` when Ray is absent.
+Health is polled over `/health`; leadership is discovered from `/status`; writes
+go through `/propose`; kills use `SIGKILL`, hangs use `SIGSTOP`/`SIGCONT`, and
+restarts reuse the same port and database.
+
+```bash
+# full suite, including the multi-process scenarios
+pytest
+# only the native multi-process suite (~3.5 min)
+pytest -m integration
+# everything except the multi-process suite
+pytest -m "not integration"
+# skip only the deliberately slow scenarios
+pytest -m "not slow"
+```
+
+`SDCAL_T5_METRICS=/path/to/file.jsonl` appends every measurement taken, so the
+numbers below are reproducible.
+
+### Test-first sequence
+
+1. `server/tests/test_raft_deferred.py` — queued sends never touch the
+   transport; old-term `AppendEntriesResponse` cannot commit; a newer term in a
+   late reply steps the leader down; a late pre-vote reply cannot revive an
+   abandoned candidacy; an old-term vote reply cannot elect; a stale success
+   cannot complete a quorum; a conflict reply queues exactly one retry.
+2. `server/tests/test_native_metrics.py` — percentile math, reset baseline,
+   runtime instrumentation, `/propose` 409/503 mapping, `/snapshot`,
+   `/metrics`+`/metrics/reset`, a real uvicorn instance proving `/health` is not
+   serialized behind a blocked `/message`, and a blocking fake transport proving
+   an in-flight send does not hold the consensus lock.
+3. `server/tests/test_native_integration.py` — election, replicated write,
+   leader kill and re-election, follower kill and rejoin, restart from the
+   database, `InstallSnapshot` to a lagging replica, `sender_id`+`msg_id`
+   dedupe, five 30 s quiet windows, and the two stress scenarios.
+
+### Scenarios covered
+
+| Scenario | Test |
+| --- | --- |
+| Election of a single leader, quorum writes | `test_cluster_elects_one_leader_and_replicates_writes` |
+| Leader killed → re-election → old leader rejoins | `test_leader_failure_triggers_reelection_and_preserves_data` |
+| Follower killed → writes continue → rejoin catches up | `test_follower_failure_and_rejoin_catches_up` |
+| Restart recovers term/log/applied state from `n*.db` | `test_replica_restart_recovers_its_database` |
+| `InstallSnapshot` to a lagging replica | `test_lagging_replica_installs_a_snapshot` |
+| Dedupe by `sender_id` + `msg_id` | `test_duplicate_sender_and_msg_id_is_deduplicated` |
+| Quiet window: 5 × 30 s, zero term/leader changes | `test_quiet_cluster_has_no_term_or_leader_changes` |
+| All 5 replicas ticking under continuous writes | `test_concurrent_ticks_with_continuous_writes` |
+| Leader with 2 hung followers, quorum still available | `test_leader_with_two_hung_followers_keeps_quorum` |
+
+### Results
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -m pytest server/tests/test_native_integration.py -m integration -rs -v
+```
+
+→ **13 passed, 0 failed, 0 errors, 0 skipped, 213.56 s**.
+
+The same command in a clean virtualenv with no Ray
+(`/tmp/opencode/sdcal-noray-venv`, `pip list | grep -i ray` empty,
+`importlib.util.find_spec("ray") is None`):
+
+→ **13 passed, 0 failed, 0 errors, 0 skipped, 205.38 s** (rerun on the committed
+tree; the first run took 208.95 s).
+
+Full suite, Ray present (the current default runtime), including the 26
+`test_ray_*` tests:
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -m pytest --junitxml=/tmp/opencode/sdcal-t5-full.xml
+```
+
+→ **exit 0 — 369 passed, 0 failed, 0 errors, 0 skipped, 323.91 s**. The 26 Ray
+tests are part of that count and none was skipped. One earlier run of the same
+tree had `test_ray_placement.py::test_replica_follows_its_node_when_the_node_rejoins`
+time out after 30 s while a Ray node was removed and re-added; it passed on
+every other run, including in isolation, at `a923076` and in the final run
+above. It is a timing-sensitive Ray cluster-churn test, not a native-path
+regression, and no test was skipped or weakened because of it.
+
+### Medidas de tick/lock
+
+Measured with the default production timings — tick 50 ms, heartbeat 50 ms,
+election timeout 500–1500 ms, transport timeout 100 ms, 2 failures / 0.5 s
+cooldown — on 5 local processes. Times are per replica and in milliseconds.
+
+**Before the lock-scope change** (the T4 open issue materialised). Leader with
+two `SIGSTOP`ped followers, 10 s of continuous writes:
+
+| Metric (leader) | p50 | p99 | max |
+| --- | --- | --- | --- |
+| tick wall time | 12.05 | **443.88** | 443.88 |
+| tick lock wait | 0.61 | **217.23** | 217.23 |
+| tick execution (lock held) | 10.67 | 228.35 | 228.35 |
+| incoming RPC lock wait | 0.005 | **215.36** | 216.90 |
+
+The tick p99 (0.444 s) was 89 % of the 0.5 s minimum election timeout and 1.7×
+the 0.25 s half-timeout threshold, and an inbound RPC could wait 0.215 s for the
+lock. A second pre-fix run reproduced it (tick p99 433.10 ms, lock wait p99
+212.26 ms, RPC wait p99 213.93 ms), and the same measurement with every replica
+healthy already showed lock waits of 23 ms and RPC waits of 17 ms. That is the
+condition the handoff flags for a lock-scope review, so the timeouts were
+**not** changed.
+
+**After releasing the lock during sends** — same scenario:
+
+| Metric (leader) | p50 | p99 | max |
+| --- | --- | --- | --- |
+| tick wall time | 12.37 | 233.15 | 233.15 |
+| tick lock wait | 0.004 | 1.30 | 1.30 |
+| tick lock held | 0.28 | 0.67 | 0.67 |
+| incoming RPC lock wait | 0.004 | 0.009 | 0.024 |
+
+The wall time stays high because the leader still pays the 2 × 100 ms transport
+timeout when it probes the two hung peers (the cooldown means only about one
+tick in ten pays it). What changed is that the consensus lock is held for
+sub-millisecond periods, so heartbeats, inbound RPCs and writes are never
+queued behind a dead peer. A rerun on the committed tree, on a less loaded
+host, produced 750 commits in 10 s with tick p99 227.90 ms, lock held p99
+0.50 ms and RPC lock wait p99 0.007 ms; the conclusion does not change.
+
+**All five replicas ticking under continuous writes** (10 s, 384 committed
+commands; the committed-tree rerun reached 739):
+
+| Metric (leader / follower) | p50 | p99 | max |
+| --- | --- | --- | --- |
+| tick wall time | 21.08 / 0.04 | 32.65 / 0.66 | 37.88 / 1.61 |
+| tick lock held | 0.22 / 0.04 | 0.59 / 0.05 | 0.62 / 0.15 |
+| incoming RPC lock wait | 0.004 / 0.58 | 0.02 / 0.58 | 0.05 / 1.48 |
+
+**Quiet windows** (5 consecutive runs of 30 s on an otherwise idle cluster):
+
+| Run | Term changes | Leader changes | Worst tick p99 | Worst RPC lock wait |
+| --- | --- | --- | --- | --- |
+| 0 | 0 | 0 | 21.57 | 0.03 |
+| 1 | 0 | 0 | 53.38 | 0.38 |
+| 2 | 0 | 0 | 21.73 | 0.16 |
+| 3 | 0 | 0 | 21.57 | 0.13 |
+| 4 | 0 | 0 | 21.58 | 0.09 |
+
+`transport_errors` was 0 on every replica in every quiet window. The 53 ms
+outlier in run 1 is a scheduling hiccup on the leader's heartbeat send, still
+10× below the minimum election timeout.
+
+**Conclusion.** No churn: zero term or leader changes in the two stress
+scenarios and in all five 30 s quiet windows, and the quiet windows passed
+5/5. After the lock-scope change the tick lock-held time and the inbound RPC
+lock wait are two to three orders of magnitude below half the minimum election
+timeout, so the decision is to keep the production timeouts at 50 ms tick,
+50 ms heartbeat and 500–1500 ms election, and to keep the send-outside-the-lock
+design. No per-peer send threads or outbound queue were needed: the measured
+blocking came entirely from the lock, not from the transport itself, and one
+round trip per peer per tick was enough to sustain 38–74 commits/s (384 to 750
+commands in 10 s, depending on host load) with five processes on one host.
+
+### Acceptance
+
+- Suite runs without Ray: passed (clean venv, `pip list | grep -i ray` empty).
+- Dynamic ports and temporary directories: passed (no fixed ports, no shared
+  state between tests).
+- Slow tests marked and documented: passed (`integration`, `slow`).
+- All T5 row scenarios covered: passed (table above).
+- Replica HTTP server serves requests in threads: passed — `test_replica_server_serves_sync_endpoints_in_threads`
+  drives a real uvicorn server, blocks one `/message` and still gets a `/health`
+  answer in under 0.5 s.
+- Churn criterion (30 s window, 0 term changes, 5 consecutive runs): passed 5/5.
+- Stress scenarios (a) and (b): passed; see the measurements above.
+- Full suite with Ray: 369 passed, 0 failed, 0 skipped.
+
+### Commits
+
+- `test: add non-ray multi-replica integration suite` (`6fd3ecc`) — harness,
+  scenarios, metrics, internal endpoints, configurable timings.
+- `refactor: release the raft lock while rpc messages are in flight` — deferred
+  sends, stale-response revalidation tests, tightened lock-latency assertions
+  and the measurements above. It is the commit that adds this T5 section, so it
+  refers to itself by message instead of by hash.
+
+### Open issues
+
+- The leader's tick wall time still reaches ~233 ms with two hung peers because
+  each probe waits for the 100 ms transport timeout. It is bounded and well
+  below the election timeout, but it delays the healthy peers' heartbeats. A
+  non-blocking probe or a shorter timeout for peers already in cooldown would
+  remove it; neither is required by the current criteria.
+- `transport_errors` counts fast-fail sends to a peer in cooldown, so a leader
+  with hung followers reports a large number. It is an error counter, not a
+  churn or failure signal; the quiet-window assertion relies on it being zero
+  only when every peer is healthy.
+- The replica endpoints still have no shared-secret authentication (unchanged
+  from T4).

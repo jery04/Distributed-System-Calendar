@@ -3,18 +3,21 @@
 import threading
 import time
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator, Dict, Optional
+from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 from fastapi import Body, FastAPI, HTTPException, Response
 
 from server.ray_app.consensus.codec import CodecError, decode, encode
 from server.ray_app.consensus.node import NotLeaderError
+from server.ray_app.consensus.transport import TransportError
 from server.ray_app.logging_config import get_logger
 from server.ray_app.raft_actor import RaftReplica
 
 from .config import DEFAULT_TICK_INTERVAL, ReplicaConfig
 from .metrics import ReplicaMetrics
 from .transport import transport_from_environment
+
+MAX_ROUNDS = 8
 
 
 class ReplicaRuntime:
@@ -38,6 +41,9 @@ class ReplicaRuntime:
         self._closed = False
         self.metrics = ReplicaMetrics()
         self.logger = get_logger("raft.replica")
+        enable = getattr(replica, "enable_deferred_sends", None)
+        if callable(enable):
+            enable()
 
     def start(self) -> None:
         """Start the periodic tick thread once."""
@@ -66,18 +72,22 @@ class ReplicaRuntime:
                 )
 
     def tick(self) -> None:
-        """Advance the replica once while holding the consensus lock."""
+        """Advance the replica, releasing the lock while RPCs are in flight."""
         started = time.monotonic()
+        held = 0.0
         with self._lock:
             acquired = time.monotonic()
             try:
                 self.replica.tick()
+                outbound = self._drain_outbound()
             finally:
                 finished = time.monotonic()
-                self.metrics.record_tick(
-                    acquired - started, finished - acquired
-                )
+                held += finished - acquired
                 self._observe_consensus()
+        held = self._deliver_rounds(outbound, held)
+        self.metrics.record_tick(
+            acquired - started, held, time.monotonic() - started
+        )
 
     def handle_message(self, message: Any) -> Any:
         """Handle one Raft RPC while holding the consensus lock."""
@@ -85,19 +95,40 @@ class ReplicaRuntime:
         with self._lock:
             self.metrics.record_rpc_wait(time.monotonic() - started)
             try:
-                return self.replica.handle_message(message)
+                reply = self.replica.handle_message(message)
+                outbound = self._drain_outbound()
             finally:
                 self._observe_consensus()
+        if outbound:
+            self._deliver_rounds(outbound, 0.0)
+        return reply
 
     def propose(self, command: Dict[str, Any]) -> Any:
-        """Propose a command on this replica while holding the consensus lock."""
+        """Propose a command and collect its result without holding the lock."""
         started = time.monotonic()
+        held = 0.0
+        index: Optional[int] = None
+        term: Optional[int] = None
         with self._lock:
-            self.metrics.record_rpc_wait(time.monotonic() - started)
+            acquired = time.monotonic()
+            self.metrics.record_rpc_wait(acquired - started)
             try:
-                return self.replica.propose(command)
+                propose_handle = getattr(self.replica, "propose_handle", None)
+                if callable(propose_handle):
+                    index, term, result = propose_handle(command)
+                else:
+                    result = self.replica.propose(command)
+                outbound = self._drain_outbound()
             finally:
+                held += time.monotonic() - acquired
                 self._observe_consensus()
+        self._deliver_rounds(outbound, held)
+        if result is None and index is not None and term is not None:
+            with self._lock:
+                resolved = getattr(self.replica, "result_at", None)
+                if callable(resolved):
+                    result = resolved(index, term)
+        return result
 
     def take_snapshot(self) -> bool:
         """Compact this replica's log while holding the consensus lock."""
@@ -146,6 +177,35 @@ class ReplicaRuntime:
                 )
         with self._lock:
             self.replica.close()
+
+    def _drain_outbound(self) -> List[Any]:
+        """Return every message the replica wants sent, if it defers sends."""
+        take = getattr(self.replica, "take_outbound", None)
+        if not callable(take):
+            return []
+        return list(take())
+
+    def _deliver_rounds(self, outbound: List[Any], held: float) -> float:
+        """Send queued messages unlocked and apply the replies under lock."""
+        rounds = 0
+        while outbound and rounds < MAX_ROUNDS:
+            rounds += 1
+            deliveries: List[Tuple[str, str, Any]] = []
+            for message in outbound:
+                try:
+                    response = self.replica.send_outbound(message)
+                except TransportError:
+                    continue
+                deliveries.append((message.peer, message.kind, response))
+            with self._lock:
+                acquired = time.monotonic()
+                try:
+                    self.replica.deliver_all(deliveries)
+                    outbound = self._drain_outbound()
+                finally:
+                    held += time.monotonic() - acquired
+                    self._observe_consensus()
+        return held
 
     def _observe_consensus(self) -> None:
         """Record the node's term, leader and role for transition metrics."""

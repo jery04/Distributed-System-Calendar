@@ -82,7 +82,7 @@ def test_metric_summaries_use_nearest_rank_percentiles():
     """Verify count, p50, p99 and max for a known sample."""
     metrics = ReplicaMetrics()
     for value in range(1, 101):
-        metrics.record_tick(0.0, float(value))
+        metrics.record_tick(0.0, 0.5, float(value))
     metrics.record_rpc_wait(0.2)
 
     snapshot = metrics.snapshot(transport_errors=7)
@@ -91,6 +91,7 @@ def test_metric_summaries_use_nearest_rank_percentiles():
     assert snapshot["tick"]["p50"] == 50.0
     assert snapshot["tick"]["p99"] == 99.0
     assert snapshot["tick"]["max"] == 100.0
+    assert snapshot["tick_lock_held"]["max"] == 0.5
     assert snapshot["rpc_lock_wait"]["max"] == 0.2
     assert snapshot["transport_errors"] == 7
 
@@ -101,7 +102,7 @@ def test_metric_reset_keeps_the_current_state_as_baseline():
     metrics.observe(1, None, "follower")
     metrics.observe(2, "n1", "leader")
     metrics.observe(2, "n1", "leader")
-    metrics.record_tick(0.0, 0.1)
+    metrics.record_tick(0.0, 0.0, 0.1)
 
     assert metrics.snapshot()["term_changes"] == 1
     assert metrics.snapshot()["leader_changes"] == 1
@@ -331,3 +332,125 @@ class EphemeralPort:
     def __exit__(self, *exc_info):
         """Nothing remains open after the port is released."""
         return False
+
+
+class DeferredReplica:
+    """Replica double that defers its sends, like the native transport path."""
+
+    def __init__(self, reply=None, error=None):
+        """Initialize the outbound state and the send handshake."""
+        self.node = FakeNode()
+        self.reply = reply if reply is not None else PreVoteResponse(3, True)
+        self.error = error
+        self.deferred = False
+        self.outbound = []
+        self.deliveries = []
+        self.sending = threading.Event()
+        self.unblock = threading.Event()
+        self.result = {"code": 200}
+        self.transport = SimpleNamespace(error_count=0)
+
+    def enable_deferred_sends(self):
+        """Turn on deferred sends, as the runtime does for real replicas."""
+        self.deferred = True
+
+    def tick(self):
+        """Queue one outbound message instead of sending it."""
+        self.outbound.append(SimpleNamespace(peer="n1", kind="pre_vote"))
+
+    def take_outbound(self):
+        """Return and clear the queued messages."""
+        messages, self.outbound = self.outbound, []
+        return messages
+
+    def send_outbound(self, message):
+        """Block until the test allows the send to finish."""
+        self.sending.set()
+        assert self.unblock.wait(timeout=5.0)
+        if self.error is not None:
+            raise self.error
+        return self.reply
+
+    def deliver_all(self, deliveries):
+        """Record the delivered responses."""
+        self.deliveries.extend(deliveries)
+        return ["ok" for _ in deliveries]
+
+    def handle_message(self, message):
+        """Return a fixed reply for incoming RPCs."""
+        return PreVoteResponse(3, True)
+
+    def propose(self, command):
+        """Record the command and return the canned result."""
+        return self.result
+
+    def propose_handle(self, command):
+        """Return the fixed index/term pair with the canned result."""
+        return 1, 1, self.result
+
+    def result_at(self, index, term):
+        """Return the canned result for the tracked proposal."""
+        return self.result
+
+    def take_snapshot(self):
+        """Report a snapshot as taken."""
+        return True
+
+    def status(self):
+        """Return a minimal status payload."""
+        return {"node_id": "n0", "role": "leader", "term": 3, "leader_id": "n0"}
+
+    def close(self):
+        """Nothing to release."""
+
+
+def test_runtime_releases_the_lock_while_sending_rpcs():
+    """Verify an in-flight send does not block an incoming Raft RPC."""
+    replica = DeferredReplica()
+    runtime = ReplicaRuntime(replica, replica_id="n0", tick_interval=0.5)
+    assert replica.deferred is True
+
+    started = time.monotonic()
+    worker = threading.Thread(target=runtime.tick)
+    worker.start()
+    assert replica.sending.wait(timeout=5.0)
+
+    blocked_for = time.monotonic() - started
+    acquired = time.monotonic()
+    runtime.handle_message(PreVote(3, "n1", 0, 0))
+    rpc_wait = time.monotonic() - acquired
+    assert rpc_wait < 0.2, f"RPC waited {rpc_wait:.3f}s behind a send"
+
+    replica.unblock.set()
+    worker.join(timeout=5.0)
+    assert not worker.is_alive()
+    assert blocked_for >= 0.0
+
+    snapshot = runtime.metrics_snapshot()
+    assert snapshot["tick"]["count"] == 1
+    assert snapshot["tick"]["max"] >= rpc_wait
+    assert snapshot["tick_lock_held"]["max"] < 0.2
+    assert replica.deliveries == [("n1", "pre_vote", replica.reply)]
+
+
+def test_runtime_skips_failed_sends_and_keeps_going():
+    """Verify a transport failure does not stop the deferred round loop."""
+    from server.ray_app.consensus.transport import TransportError
+
+    replica = DeferredReplica(error=TransportError("raft: n1 is down"))
+    runtime = ReplicaRuntime(replica, replica_id="n0", tick_interval=0.5)
+    replica.unblock.set()
+
+    runtime.tick()
+
+    assert replica.deliveries == []
+    assert runtime.metrics_snapshot()["tick"]["count"] == 1
+
+
+def test_runtime_propose_returns_the_result_delivered_by_the_round():
+    """Verify propose collects the committed result after the send round."""
+    replica = DeferredReplica()
+    replica.unblock.set()
+    runtime = ReplicaRuntime(replica, replica_id="n0", tick_interval=0.5)
+
+    assert runtime.propose({"msg_id": "m1"}) == {"code": 200}

@@ -1,8 +1,9 @@
 """Single-node Raft state machine: pre-vote, elections and heartbeats."""
 
 import random
+from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Callable, Dict, Iterable, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from ..logging_config import get_logger
 from .clock import Clock, RealClock
@@ -50,6 +51,15 @@ class NotLeaderError(Exception):
         """Initialize the node with its peers, transport, state machine, and timers."""
         self.leader_id = leader_id
         super().__init__("raft: not the leader")
+
+
+@dataclass(frozen=True)
+class Outbound:
+    """One Raft message that the caller must deliver on the node's behalf."""
+
+    peer: str
+    message: Any
+    kind: str
 
 
 class RaftNode:
@@ -116,6 +126,8 @@ class RaftNode:
         self._election_deadline = 0.0
         self._heartbeat_deadline = 0.0
         self._last_leader_contact: Optional[float] = None
+        self._defer_sends = False
+        self._outbound: List[Outbound] = []
         self.logger = get_logger("raft.node")
         self._reset_election_deadline()
         if storage is not None:
@@ -142,6 +154,92 @@ class RaftNode:
     def quorum(self) -> int:
         """Number of votes needed to win an election."""
         return (len(self.peers) + 1) // 2 + 1
+
+    @property
+    def deferred_sends(self) -> bool:
+        """Return whether outbound messages are collected instead of sent."""
+        return self._defer_sends
+
+    def enable_deferred_sends(self) -> None:
+        """Collect outbound messages so callers can release their lock first."""
+        self._defer_sends = True
+
+    def take_outbound(self) -> List[Outbound]:
+        """Return and clear the messages waiting to be delivered."""
+        messages = self._outbound
+        self._outbound = []
+        return messages
+
+    def deliver(self, peer: str, kind: str, response: Any) -> str:
+        """Apply one peer response captured from a deferred send.
+
+        Returns ``ok`` when the response was useful, ``retry`` when the leader
+        must send another replication attempt and ``stop`` when the response is
+        stale or terminates the current operation.
+        """
+        if kind == "pre_vote":
+            self.handle_pre_vote_response(peer, response)
+            outcome = "ok"
+        elif kind == "request_vote":
+            self.handle_request_vote_response(peer, response)
+            outcome = "ok"
+        elif kind == "append_entries":
+            outcome = self._apply_append_entries_response(peer, response)
+        elif kind == "install_snapshot":
+            outcome = self._apply_install_snapshot_response(peer, response)
+        else:
+            raise ValueError(f"raft: unknown outbound kind {kind!r}")
+        if self._defer_sends:
+            self._complete_deferred_step(peer, kind, outcome)
+        return outcome
+
+    def deliver_all(
+        self, deliveries: Iterable[Tuple[str, str, Any]]
+    ) -> List[str]:
+        """Apply several deferred responses in the order they are given."""
+        return [
+            self.deliver(peer, kind, response)
+            for peer, kind, response in deliveries
+        ]
+
+    def result_at(self, index: int, term: int) -> Optional[Any]:
+        """Return the committed result of the entry at ``index``/``term``."""
+        if index > self.commit_index:
+            return None
+        try:
+            stored_term: Optional[int] = self.log.term_at(index)
+        except IndexError:
+            stored_term = None
+        if stored_term is not None and stored_term != term:
+            return None
+        return self._results.get(index)
+
+    def _complete_deferred_step(
+        self, peer: str, kind: str, outcome: str
+    ) -> None:
+        """Finish transitions that an inline send would have driven."""
+        if kind == "pre_vote":
+            if (
+                self.role is Role.PRE_CANDIDATE
+                and len(self._pre_votes) >= self.quorum
+            ):
+                self._start_candidate_term()
+            return
+        if kind in ("append_entries", "install_snapshot"):
+            if self.role is not Role.LEADER:
+                return
+            if outcome == "retry" or (kind == "install_snapshot" and outcome == "ok"):
+                self._replicate(peer)
+
+    def _exchange(
+        self, peer: str, message: Any, kind: str
+    ) -> Optional[str]:
+        """Send ``message`` inline or queue it for a deferred caller."""
+        if self._defer_sends:
+            self._outbound.append(Outbound(peer, message, kind))
+            return None
+        response = self.transport.send(self.node_id, peer, message)
+        return self.deliver(peer, kind, response)
 
     def tick(self) -> None:
         """Advance timers; callers drive this from a thread or a test."""
@@ -177,11 +275,10 @@ class RaftNode:
         )
         for peer in self.peers:
             try:
-                response = self.transport.send(self.node_id, peer, message)
+                outcome = self._exchange(peer, message, "pre_vote")
             except TransportError:
                 continue
-            self.handle_pre_vote_response(peer, response)
-            if self.role is not Role.PRE_CANDIDATE:
+            if outcome is not None and self.role is not Role.PRE_CANDIDATE:
                 break
         if self.role is Role.PRE_CANDIDATE and len(self._pre_votes) >= self.quorum:
             self._start_candidate_term()
@@ -213,11 +310,10 @@ class RaftNode:
         )
         for peer in self.peers:
             try:
-                response = self.transport.send(self.node_id, peer, message)
+                outcome = self._exchange(peer, message, "request_vote")
             except TransportError:
                 continue
-            self.handle_request_vote_response(peer, response)
-            if self.role is not Role.CANDIDATE:
+            if outcome is not None and self.role is not Role.CANDIDATE:
                 break
         if self.role is Role.CANDIDATE and len(self._votes) >= self.quorum:
             self._become_leader()
@@ -226,10 +322,25 @@ class RaftNode:
         """Append a client command and return its result once committed."""
         if command == _INTERNAL_NOOP:
             raise ValueError("raft: internal no-op cannot be proposed by a client")
-        return self._append_and_replicate(command)
+        return self._append_entry(command)[1]
+
+    def propose_handle(
+        self, command: Dict[str, Any]
+    ) -> Tuple[int, int, Any]:
+        """Append a command and return ``(index, term, result-or-None)``."""
+        if command == _INTERNAL_NOOP:
+            raise ValueError("raft: internal no-op cannot be proposed by a client")
+        entry, result = self._append_entry(command)
+        return entry.index, entry.term, result
 
     def _append_and_replicate(self, command: Dict[str, Any]) -> Any:
         """Append and replicate."""
+        return self._append_entry(command)[1]
+
+    def _append_entry(
+        self, command: Dict[str, Any]
+    ) -> Tuple[LogEntry, Any]:
+        """Append the command, start replication and return its entry."""
         if self.role is not Role.LEADER:
             raise NotLeaderError(self.leader_id)
         entry = LogEntry(
@@ -251,7 +362,7 @@ class RaftNode:
                 entry.term,
                 _msg_id(entry.command),
             )
-            return self._results.get(entry.index)
+            return entry, self._results.get(entry.index)
         self.logger.warning(
             "command pending without quorum node_id=%s index=%d term=%d msg_id=%s",
             self.node_id,
@@ -259,7 +370,7 @@ class RaftNode:
             entry.term,
             _msg_id(entry.command),
         )
-        return None
+        return entry, None
 
     def take_snapshot(self) -> bool:
         """Compact the applied prefix and persist a state-machine snapshot."""
@@ -439,19 +550,26 @@ class RaftNode:
         self, peer: str, response: AppendEntriesResponse
     ) -> None:
         """Update replication progress from a follower response."""
+        self._apply_append_entries_response(peer, response)
+
+    def _apply_append_entries_response(
+        self, peer: str, response: AppendEntriesResponse
+    ) -> str:
+        """Apply a follower response and report whether to retry the peer."""
         if response.term > self.current_term:
             self._become_follower(response.term)
-            return
+            return "stop"
         if self.role is not Role.LEADER or response.term != self.current_term:
-            return
+            return "stop"
         if response.success:
             self._match_index[peer] = response.match_index
             self._next_index[peer] = response.match_index + 1
             self._advance_commit()
-            return
+            return "ok"
         current_next = self._next_index.get(peer, 1)
         conflict = response.conflict_index or (current_next - 1)
         self._next_index[peer] = max(1, min(current_next - 1, conflict))
+        return "retry"
 
     def handle_install_snapshot(
         self, message: InstallSnapshot
@@ -511,47 +629,53 @@ class RaftNode:
     def _replicate(self, peer: str) -> bool:
         """Send pending entries to one peer, retrying on log mismatch."""
         while self.role is Role.LEADER:
-            next_index = self._next_index.get(peer, self.log.last_index + 1)
-            if next_index <= self.log.snapshot_index:
-                if not self._send_snapshot(peer):
-                    return False
+            outcome = self._replicate_once(peer)
+            if outcome == "retry":
                 continue
-            prev_index = next_index - 1
-            try:
-                prev_term = self.log.term_at(prev_index)
-            except IndexError:
-                return False
-            entries = (
-                self.log.slice(next_index)
-                if next_index <= self.log.last_index
-                else []
-            )
-            message = AppendEntries(
-                term=self.current_term,
-                leader_id=self.node_id,
-                prev_log_index=prev_index,
-                prev_log_term=prev_term,
-                entries=entries,
-                leader_commit=self.commit_index,
-            )
-            try:
-                response = self.transport.send(self.node_id, peer, message)
-            except TransportError:
-                return False
-            previous_next = next_index
-            self.handle_append_entries_response(peer, response)
-            if response.success:
-                return True
-            if self.role is not Role.LEADER:
-                return False
-            if self._next_index.get(peer, previous_next) >= previous_next:
-                return False
+            return outcome == "ok"
         return False
+
+    def _replicate_once(self, peer: str) -> str:
+        """Send one replication message to ``peer`` and report the outcome."""
+        next_index = self._next_index.get(peer, self.log.last_index + 1)
+        if next_index <= self.log.snapshot_index:
+            return self._send_snapshot_once(peer)
+        prev_index = next_index - 1
+        try:
+            prev_term = self.log.term_at(prev_index)
+        except IndexError:
+            return "stop"
+        entries = (
+            self.log.slice(next_index)
+            if next_index <= self.log.last_index
+            else []
+        )
+        message = AppendEntries(
+            term=self.current_term,
+            leader_id=self.node_id,
+            prev_log_index=prev_index,
+            prev_log_term=prev_term,
+            entries=entries,
+            leader_commit=self.commit_index,
+        )
+        try:
+            outcome = self._exchange(peer, message, "append_entries")
+        except TransportError:
+            return "stop"
+        if outcome is None:
+            return "deferred"
+        if outcome == "retry" and self._next_index.get(peer, next_index) >= next_index:
+            return "stop"
+        return outcome
 
     def _send_snapshot(self, peer: str) -> bool:
         """Send the latest compacted state to a peer that fell behind."""
+        return self._send_snapshot_once(peer) == "ok"
+
+    def _send_snapshot_once(self, peer: str) -> str:
+        """Send the latest compacted state once and report the outcome."""
         if self._snapshot_data is None:
-            return False
+            return "stop"
         message = InstallSnapshot(
             term=self.current_term,
             leader_id=self.node_id,
@@ -560,22 +684,32 @@ class RaftNode:
             data=self._snapshot_data,
         )
         try:
-            response = self.transport.send(self.node_id, peer, message)
+            outcome = self._exchange(peer, message, "install_snapshot")
         except TransportError:
-            return False
+            return "stop"
+        if outcome is None:
+            return "deferred"
+        if outcome != "ok":
+            return "stop"
+        return "retry"
+
+    def _apply_install_snapshot_response(
+        self, peer: str, response: InstallSnapshotResponse
+    ) -> str:
+        """Apply an install-snapshot response from a peer."""
         if response.term > self.current_term:
             self._become_follower(response.term)
-            return False
+            return "stop"
         if self.role is not Role.LEADER or response.term != self.current_term:
-            return False
+            return "stop"
         if not response.success:
-            return False
+            return "stop"
         self._next_index[peer] = self.log.snapshot_index + 1
         self._match_index[peer] = max(
             self._match_index.get(peer, 0), self.log.snapshot_index
         )
         self._advance_commit()
-        return True
+        return "ok"
 
     def _advance_commit(self) -> None:
         """Advance commit."""
