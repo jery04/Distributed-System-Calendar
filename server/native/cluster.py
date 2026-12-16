@@ -1,0 +1,476 @@
+"""Cluster facade over the native HTTP replicas, with no Ray dependency."""
+
+import http.client
+import json
+import os
+import threading
+import urllib.parse
+from typing import Any, Dict, List, Mapping, Optional, Tuple
+
+from server.ray_app.consensus.transport import TransportError
+from server.ray_app.fsm import MAX_SYNC_LIMIT
+from server.ray_app.raft_cluster import NoLeaderError, _run_calendar_query
+
+from .auth import ENV_INTERNAL_TOKEN, INTERNAL_TOKEN_HEADER
+
+DEFAULT_CLIENT_TIMEOUT = 3.0
+ENV_CLIENT_TIMEOUT = "SDCAL_CLUSTER_CLIENT_TIMEOUT"
+
+
+class PooledHttpClient:
+    """Small synchronous HTTP client that keeps one connection per origin."""
+
+    def __init__(self) -> None:
+        """Initialize an empty keep-alive connection pool."""
+        self._pool: Dict[Tuple[str, str, int], List[Any]] = {}
+        self._lock = threading.Lock()
+        self._closed = False
+
+    def request_json(
+        self,
+        method: str,
+        url: str,
+        *,
+        body: Optional[Dict[str, Any]] = None,
+        headers: Optional[Mapping[str, str]] = None,
+        timeout: float,
+    ) -> Tuple[int, Any]:
+        """Perform one request and return its status and decoded JSON body."""
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ValueError("raft: cluster request must target an http(s) URL")
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        target = urllib.parse.urlunsplit(
+            ("", "", parsed.path or "/", parsed.query, "")
+        )
+        key = (parsed.scheme, parsed.hostname, port)
+        connection = self._acquire(key, timeout)
+        request_headers = {
+            "Accept": "application/json",
+            "Connection": "keep-alive",
+        }
+        request_headers.update(dict(headers or {}))
+        encoded = None
+        if body is not None:
+            encoded = json.dumps(body, sort_keys=True).encode("utf-8")
+            request_headers["Content-Type"] = "application/json"
+        try:
+            connection.request(
+                method, target, body=encoded, headers=request_headers
+            )
+            response = connection.getresponse()
+            raw = response.read()
+            reusable = not response.will_close
+            status = response.status
+        except (OSError, TimeoutError, http.client.HTTPException) as exc:
+            self._discard(connection)
+            raise TransportError(
+                f"raft: cluster request to {url} failed: {exc!r}"
+            ) from exc
+        if reusable:
+            self._release(key, connection)
+        else:
+            connection.close()
+        payload: Any = None
+        if raw:
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise TransportError(
+                    f"raft: cluster response from {url} was not JSON"
+                ) from exc
+        return status, payload
+
+    def close(self) -> None:
+        """Close every idle pooled connection."""
+        with self._lock:
+            self._closed = True
+            connections = [
+                connection
+                for pool in self._pool.values()
+                for connection in pool
+            ]
+            self._pool.clear()
+        for connection in connections:
+            connection.close()
+
+    def _acquire(self, key: Tuple[str, str, int], timeout: float) -> Any:
+        """Take an idle connection or create a new one for ``key``."""
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("raft: cluster HTTP client is closed")
+            pool = self._pool.setdefault(key, [])
+            if pool:
+                connection = pool.pop()
+                connection.timeout = timeout
+                if getattr(connection, "sock", None) is not None:
+                    connection.sock.settimeout(timeout)
+                return connection
+        scheme, host, port = key
+        if scheme == "https":
+            return http.client.HTTPSConnection(host, port, timeout=timeout)
+        return http.client.HTTPConnection(host, port, timeout=timeout)
+
+    def _release(
+        self, key: Tuple[str, str, int], connection: Any
+    ) -> None:
+        """Return a reusable connection to its origin pool."""
+        with self._lock:
+            if self._closed:
+                connection.close()
+                return
+            self._pool.setdefault(key, []).append(connection)
+
+    def _discard(self, connection: Any) -> None:
+        """Close a connection that cannot be reused."""
+        try:
+            connection.close()
+        except OSError:
+            pass
+
+
+class NativeRaftCluster:
+    """Facade with the same operations as ``RaftCluster`` over HTTP replicas."""
+
+    def __init__(
+        self,
+        replicas: Mapping[str, str],
+        timeout: float = DEFAULT_CLIENT_TIMEOUT,
+        client_timeout: Optional[float] = None,
+        internal_token: Optional[str] = None,
+        client: Optional[PooledHttpClient] = None,
+    ) -> None:
+        """Validate replica endpoints and the independent HTTP timeout."""
+        if not isinstance(replicas, Mapping):
+            raise ValueError("raft: native replicas must be a mapping")
+        self.urls: Dict[str, str] = {}
+        for node_id, address in replicas.items():
+            key = str(node_id)
+            self.urls[key] = _base_url(key, address)
+        self.node_ids: List[str] = list(self.urls)
+        self.timeout = _positive_float(timeout, "client timeout")
+        configured = client_timeout
+        if configured is None:
+            configured = os.environ.get(ENV_CLIENT_TIMEOUT, self.timeout)
+        self.client_timeout = _positive_float(configured, "client timeout")
+        token = internal_token
+        if token is None:
+            token = os.environ.get(ENV_INTERNAL_TOKEN)
+        self.internal_token = token.strip() if token and token.strip() else None
+        self._client = client if client is not None else PooledHttpClient()
+        self._owns_client = client is None
+
+    def __enter__(self) -> "NativeRaftCluster":
+        """Return the cluster handle as a context manager."""
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        """Close the pooled HTTP client."""
+        self.close()
+
+    def close(self) -> None:
+        """Release the pooled HTTP connections."""
+        if self._owns_client:
+            self._client.close()
+
+    def statuses(self) -> Dict[str, Dict[str, Any]]:
+        """Return the status of every reachable native replica."""
+        result: Dict[str, Dict[str, Any]] = {}
+        for node_id in self.node_ids:
+            try:
+                status, payload = self._request(node_id, "GET", "/status")
+            except (TransportError, ValueError, OSError):
+                continue
+            if status == 200 and isinstance(payload, dict):
+                result[node_id] = payload
+        return result
+
+    def leader(
+        self, statuses: Optional[Dict[str, Dict[str, Any]]] = None
+    ) -> Optional[str]:
+        """Return the leader confirmed by two consecutive status sweeps."""
+        leader_id, _ = self._confirmed_leader_with_statuses(statuses)
+        return leader_id
+
+    def propose(self, command: Dict[str, Any], attempts: int = 3) -> Any:
+        """Forward a command to the confirmed leader and retry on failure."""
+        last_error: Optional[BaseException] = None
+        for _ in range(attempts):
+            leader_id = self.leader()
+            if leader_id is None:
+                raise NoLeaderError("raft: no leader available")
+            try:
+                status, payload = self._request(
+                    leader_id, "POST", "/propose", body=command
+                )
+            except TransportError as exc:
+                last_error = exc
+                continue
+            if status == 200 and isinstance(payload, dict):
+                return payload
+            if status == 503 and _detail_reason(payload) == (
+                "raft: command not committed"
+            ):
+                # The leader accepted the command but could not commit it.
+                # The API turns this into the existing no-quorum 503.
+                return None
+            last_error = _request_error(status, payload)
+        raise NoLeaderError("raft: leader unavailable") from last_error
+
+    def status(self) -> Dict[str, Any]:
+        """Aggregate native replica status and leader-confirmed quorum."""
+        leader_id, statuses = self._confirmed_leader_with_statuses()
+        quorum_size = len(self.node_ids) // 2 + 1
+        alive_replicas = len(statuses)
+        leader_status = statuses.get(leader_id, {}) if leader_id else {}
+        quorum_available = bool(
+            leader_id
+            and alive_replicas >= quorum_size
+            and leader_status.get("quorum_confirmed") is True
+        )
+        return {
+            "service": "sd-calendario",
+            "middleware": "native",
+            "leader_id": leader_id,
+            "replicas": statuses,
+            "expected_replicas": len(self.node_ids),
+            "alive_replicas": alive_replicas,
+            "quorum_size": quorum_size,
+            "quorum_available": quorum_available,
+            "applied_index": (
+                leader_status.get("last_applied", 0)
+                if leader_id is not None
+                else max(
+                    (
+                        status.get("last_applied", 0)
+                        for status in statuses.values()
+                    ),
+                    default=0,
+                )
+            ),
+        }
+
+    def call_leader(
+        self, method: str, *args: Any, attempts: int = 3
+    ) -> Any:
+        """Call one read-only endpoint on the confirmed leader."""
+        last_error: Optional[BaseException] = None
+        for _ in range(attempts):
+            leader_id = self.leader()
+            if leader_id is None:
+                raise NoLeaderError("raft: no leader available")
+            try:
+                status, payload = self._leader_request(
+                    leader_id, method, args
+                )
+            except (TransportError, ValueError) as exc:
+                last_error = exc
+                continue
+            if status == 200:
+                return payload
+            last_error = _request_error(status, payload)
+        raise NoLeaderError("raft: leader unavailable") from last_error
+
+    def snapshot(self, include_log: bool = False) -> Dict[str, Any]:
+        """Return the calendar snapshot held by the leader."""
+        return self.call_leader("state_snapshot", include_log)
+
+    def accounts_snapshot(self) -> Dict[str, Dict[str, str]]:
+        """Return the registered account credentials from the leader."""
+        return self.call_leader("accounts_snapshot")
+
+    def availability(
+        self,
+        users: Optional[List[str]] = None,
+        start: Optional[str] = None,
+        end: Optional[str] = None,
+        viewer: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Compute availability from one leader snapshot without Ray."""
+        snapshot = self.snapshot()
+        return _run_calendar_query(
+            snapshot, "availability", (users, start, end, viewer)
+        )
+
+    def conflicts(
+        self,
+        user: str,
+        start: str,
+        end: str,
+        exclude_uid: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Compute conflicts from one leader snapshot without Ray."""
+        snapshot = self.snapshot()
+        return _run_calendar_query(
+            snapshot, "conflicts", (user, start, end, exclude_uid)
+        )
+
+    def sync(
+        self,
+        since: int = 0,
+        limit: int = 100,
+        user_id: Optional[str] = None,
+        include_snapshot: bool = True,
+    ) -> Dict[str, Any]:
+        """Return synchronization data after the supplied cursor."""
+        if (
+            not isinstance(limit, int)
+            or isinstance(limit, bool)
+            or limit <= 0
+            or limit > MAX_SYNC_LIMIT
+        ):
+            raise ValueError("invalid_sync_limit")
+        if not isinstance(since, int) or isinstance(since, bool) or since < 0:
+            raise ValueError("invalid_sync_cursor")
+        return self.call_leader(
+            "sync", since, limit, user_id, include_snapshot
+        )
+
+    def _confirmed_leader_with_statuses(
+        self,
+        statuses: Optional[Dict[str, Dict[str, Any]]] = None,
+    ) -> Tuple[Optional[str], Dict[str, Dict[str, Any]]]:
+        """Pick a leader, then require a second sweep to agree."""
+        first = self.statuses() if statuses is None else statuses
+        picked = self._pick_leader(first)
+        if picked is None:
+            return None, first
+        candidate, term = picked
+        if any(
+            int(status.get("term", 0)) > term
+            for status in first.values()
+        ):
+            return None, first
+
+        second = self.statuses()
+        confirmed = self._pick_leader(second)
+        if confirmed is None:
+            return None, second
+        second_candidate, second_term = confirmed
+        if second_candidate != candidate or second_term != term:
+            return None, second
+        if any(
+            int(status.get("term", 0)) > term
+            for status in second.values()
+        ):
+            return None, second
+        if second[candidate].get("role") != "leader":
+            return None, second
+        return candidate, second
+
+    @staticmethod
+    def _pick_leader(
+        statuses: Mapping[str, Dict[str, Any]]
+    ) -> Optional[Tuple[str, int]]:
+        """Return the highest-term leader from one status sweep."""
+        candidates = [
+            (int(status.get("term", 0)), node_id)
+            for node_id, status in statuses.items()
+            if status.get("role") == "leader"
+        ]
+        if not candidates:
+            return None
+        term, node_id = max(candidates)
+        return node_id, term
+
+    def _request(
+        self,
+        node_id: str,
+        method: str,
+        path: str,
+        body: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[int, Any]:
+        """Issue one request against a replica endpoint."""
+        headers: Dict[str, str] = {}
+        if self.internal_token is not None:
+            headers[INTERNAL_TOKEN_HEADER] = self.internal_token
+        return self._client.request_json(
+            method,
+            f"{self.urls[node_id]}{path}",
+            body=body,
+            headers=headers,
+            timeout=self.client_timeout,
+        )
+
+    def _leader_request(
+        self, leader_id: str, method: str, args: Tuple[Any, ...]
+    ) -> Tuple[int, Any]:
+        """Translate a facade read call into its leader HTTP endpoint."""
+        if method == "state_snapshot":
+            include_log = bool(args[0]) if args else False
+            return self._request(
+                leader_id,
+                "GET",
+                "/state?" + urllib.parse.urlencode(
+                    {"include_log": _bool(include_log)}
+                ),
+            )
+        if method == "accounts_snapshot":
+            return self._request(leader_id, "GET", "/accounts")
+        if method == "sync":
+            since = args[0] if len(args) > 0 else 0
+            limit = args[1] if len(args) > 1 else 100
+            user_id = args[2] if len(args) > 2 else None
+            include_snapshot = args[3] if len(args) > 3 else True
+            query = {
+                "since": str(since),
+                "limit": str(limit),
+                "include_snapshot": _bool(include_snapshot),
+            }
+            if user_id is not None:
+                query["user_id"] = str(user_id)
+            return self._request(
+                leader_id,
+                "GET",
+                "/sync?" + urllib.parse.urlencode(query),
+            )
+        raise ValueError(f"raft: unsupported leader method {method!r}")
+
+
+def _base_url(node_id: str, address: Any) -> str:
+    """Validate one replica base URL and remove a trailing slash."""
+    if not isinstance(address, str) or not address.strip():
+        raise ValueError(f"raft: replica {node_id} must have an address")
+    parsed = urllib.parse.urlsplit(address)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"raft: replica {node_id} must be an http(s) URL")
+    if parsed.query or parsed.fragment:
+        raise ValueError(
+            f"raft: replica {node_id} must not contain a query or fragment"
+        )
+    return address.rstrip("/")
+
+
+def _positive_float(value: Any, field: str) -> float:
+    """Parse a finite positive floating-point setting."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"raft: {field} must be a number") from exc
+    if not number > 0 or number != number or number == float("inf"):
+        raise ValueError(f"raft: {field} must be positive")
+    return number
+
+
+def _bool(value: Any) -> str:
+    """Encode a boolean as a lowercase query-string value."""
+    return "true" if value else "false"
+
+
+def _detail_reason(payload: Any) -> Optional[str]:
+    """Extract the API's nested ``detail.reason`` value."""
+    if not isinstance(payload, dict):
+        return None
+    detail = payload.get("detail")
+    if isinstance(detail, dict):
+        reason = detail.get("reason")
+        return reason if isinstance(reason, str) else None
+    return None
+
+
+def _request_error(status: int, payload: Any) -> BaseException:
+    """Build a retryable error for a non-successful HTTP response."""
+    reason = _detail_reason(payload)
+    if reason is None:
+        reason = f"HTTP {status}"
+    return TransportError(f"raft: cluster request failed: {reason}")

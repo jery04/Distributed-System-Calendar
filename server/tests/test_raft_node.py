@@ -164,6 +164,28 @@ def test_status_reports_election_state():
     assert status["leader_id"] == "n0"
 
 
+def test_leader_quorum_confirmation_requires_recent_majority_acks():
+    """Verify leader only claims quorum after recent majority heartbeats."""
+    clock, network, nodes = cluster()
+    clock.advance(1.0)
+    nodes["n0"].tick()
+    assert nodes["n0"].status()["quorum_confirmed"] is True
+    assert nodes["n1"].status()["quorum_confirmed"] is False
+
+    for peer in ("n2", "n3", "n4"):
+        network.cut("n0", peer)
+    clock.advance(0.6)
+    nodes["n0"].send_heartbeats()
+    assert nodes["n0"].status()["quorum_confirmed"] is False
+
+    network.heal()
+    nodes["n0"].send_heartbeats()
+    assert nodes["n0"].status()["quorum_confirmed"] is True
+
+    clock.advance(0.6)
+    assert nodes["n0"].status()["quorum_confirmed"] is False
+
+
 class FailingStorage:
     """Storage test double that simulates persistence failures."""
     def load_meta(self):

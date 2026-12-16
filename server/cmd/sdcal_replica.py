@@ -4,6 +4,7 @@ import argparse
 
 import uvicorn
 
+from server.native.auth import resolve_internal_auth
 from server.native.config import config_from_args
 from server.native.lock import DatabaseLock, DatabaseLockError
 from server.native.replica import ReplicaRuntime, build_replica, create_replica_app
@@ -77,6 +78,7 @@ def main() -> None:
     args = parser.parse_args()
     try:
         config = config_from_args(args)
+        internal_auth = resolve_internal_auth()
     except ValueError as exc:
         parser.error(str(exc))
 
@@ -95,7 +97,7 @@ def main() -> None:
             tick_interval=config.tick_interval,
         )
         uvicorn.run(
-            create_replica_app(runtime),
+            create_replica_app(runtime, internal_auth=internal_auth),
             host=config.host,
             port=config.port,
         )

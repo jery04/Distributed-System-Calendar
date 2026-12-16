@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 from server.native.config import build_config, config_from_args
 from server.native.lock import DatabaseLock, DatabaseLockError
+from server.native.auth import InternalAuth
 from server.native.replica import ReplicaRuntime, create_replica_app
 from server.native.transport import NativeTransport
 from server.ray_app.consensus.codec import decode, encode
@@ -63,6 +64,7 @@ def process_environment(data_dir, port):
             "SDCAL_REPLICA_HOST": "127.0.0.1",
             "SDCAL_REPLICA_PORT": str(port),
             "SDCAL_REPLICA_TICK_INTERVAL": "0.01",
+            "SDCAL_INTERNAL_TOKEN": "test-replica-internal-token-that-is-long",
         }
     )
     return environment
@@ -275,7 +277,9 @@ def test_message_endpoint_round_trips_a_raft_rpc(tmp_path):
     )
     runtime = ReplicaRuntime(replica, replica_id="n0", tick_interval=0.01)
 
-    with TestClient(create_replica_app(runtime)) as client:
+    with TestClient(
+        create_replica_app(runtime, internal_auth=InternalAuth.dev())
+    ) as client:
         assert client.get("/health").json() == {
             "status": "ok",
             "replica_id": "n0",

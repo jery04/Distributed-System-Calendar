@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
-from fastapi import Body, FastAPI, HTTPException, Response
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Response
 
 from server.ray_app.consensus.codec import CodecError, decode, encode
 from server.ray_app.consensus.messages import AppendEntries
@@ -15,6 +15,7 @@ from server.ray_app.consensus.transport import TransportError
 from server.ray_app.logging_config import get_logger
 from server.ray_app.raft_actor import RaftReplica
 
+from .auth import INTERNAL_TOKEN_HEADER, InternalAuth, resolve_internal_auth
 from .config import DEFAULT_TICK_INTERVAL, ReplicaConfig
 from .metrics import ReplicaMetrics
 from .transport import transport_from_environment
@@ -154,6 +155,29 @@ class ReplicaRuntime:
         with self._lock:
             return self.replica.status()
 
+    def state_snapshot(self, include_log: bool = False) -> Dict[str, Any]:
+        """Return the leader's calendar state while holding the lock."""
+        with self._lock:
+            return self.replica.state_snapshot(include_log)
+
+    def accounts_snapshot(self) -> Dict[str, Dict[str, str]]:
+        """Return the registered account credentials while holding the lock."""
+        with self._lock:
+            return self.replica.accounts_snapshot()
+
+    def sync(
+        self,
+        since: int = 0,
+        limit: int = 100,
+        user_id: Optional[str] = None,
+        include_snapshot: bool = True,
+    ) -> Dict[str, Any]:
+        """Return one synchronization page while holding the lock."""
+        with self._lock:
+            return self.replica.sync(
+                since, limit, user_id, include_snapshot
+            )
+
     def metrics_snapshot(self) -> Dict[str, Any]:
         """Return this replica's instrumented tick and RPC metrics."""
         with self._lock:
@@ -290,8 +314,31 @@ def build_replica(
     )
 
 
-def create_replica_app(runtime: ReplicaRuntime) -> FastAPI:
+def create_replica_app(
+    runtime: ReplicaRuntime,
+    internal_auth: Optional[InternalAuth] = None,
+) -> FastAPI:
     """Create the internal HTTP application for one replica runtime."""
+    if internal_auth is None:
+        internal_auth = resolve_internal_auth()
+
+    def require_internal_token(
+        presented: Optional[str] = Header(
+            default=None, alias=INTERNAL_TOKEN_HEADER
+        ),
+    ) -> None:
+        """Require the configured shared secret on internal endpoints."""
+        rejection = internal_auth.accepts(presented)
+        if rejection == 401:
+            raise HTTPException(
+                status_code=401,
+                detail={"reason": "internal_token_required"},
+            )
+        if rejection == 403:
+            raise HTTPException(
+                status_code=403,
+                detail={"reason": "internal_token_invalid"},
+            )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -315,12 +362,12 @@ def create_replica_app(runtime: ReplicaRuntime) -> FastAPI:
         return runtime.status()
 
     @app.get("/metrics")
-    def metrics() -> Dict[str, Any]:
+    def metrics(_: None = Depends(require_internal_token)) -> Dict[str, Any]:
         """Return tick, lock-wait and consensus-transition metrics."""
         return runtime.metrics_snapshot()
 
     @app.post("/metrics/reset")
-    def metrics_reset() -> Dict[str, bool]:
+    def metrics_reset(_: None = Depends(require_internal_token)) -> Dict[str, bool]:
         """Reset metrics so a test can measure one clean window."""
         runtime.reset_metrics()
         return {"reset": True}
@@ -346,7 +393,10 @@ def create_replica_app(runtime: ReplicaRuntime) -> FastAPI:
         return Response(content=encoded, media_type="application/octet-stream")
 
     @app.post("/propose")
-    def propose(command: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    def propose(
+        command: Dict[str, Any] = Body(...),
+        _: None = Depends(require_internal_token),
+    ) -> Dict[str, Any]:
         """Propose one client command on this replica."""
         try:
             result = runtime.propose(command)
@@ -366,9 +416,42 @@ def create_replica_app(runtime: ReplicaRuntime) -> FastAPI:
         return result
 
     @app.post("/snapshot")
-    def snapshot() -> Dict[str, Any]:
+    def snapshot(_: None = Depends(require_internal_token)) -> Dict[str, Any]:
         """Compact this replica's applied log into a snapshot."""
         taken = runtime.take_snapshot()
         return {"taken": taken, "status": runtime.status()}
+
+    @app.get("/state")
+    def state(
+        include_log: bool = False,
+        _: None = Depends(require_internal_token),
+    ) -> Dict[str, Any]:
+        """Return the leader-side calendar snapshot for cluster reads."""
+        return runtime.state_snapshot(include_log)
+
+    @app.get("/accounts")
+    def accounts(
+        _: None = Depends(require_internal_token),
+    ) -> Dict[str, Dict[str, str]]:
+        """Return the registered account credential records."""
+        return runtime.accounts_snapshot()
+
+    @app.get("/sync")
+    def sync(
+        since: int = 0,
+        limit: int = 100,
+        user_id: Optional[str] = None,
+        include_snapshot: bool = True,
+        _: None = Depends(require_internal_token),
+    ) -> Dict[str, Any]:
+        """Return synchronization data after the supplied cursor."""
+        try:
+            return runtime.sync(
+                since, limit, user_id, include_snapshot
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422, detail={"reason": str(exc)}
+            ) from exc
 
     return app

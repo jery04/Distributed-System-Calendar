@@ -123,6 +123,7 @@ class RaftNode:
         self._pre_vote_term: Optional[int] = None
         self._next_index: Dict[str, int] = {}
         self._match_index: Dict[str, int] = {}
+        self._peer_acks: Dict[str, float] = {}
         self._election_deadline = 0.0
         self._heartbeat_deadline = 0.0
         self._last_leader_contact: Optional[float] = None
@@ -562,6 +563,7 @@ class RaftNode:
         if self.role is not Role.LEADER or response.term != self.current_term:
             return "stop"
         if response.success:
+            self._peer_acks[peer] = self.clock.now()
             # A duplicate reply from an earlier attempt in the same term must
             # not move replication progress backwards: match_index is
             # monotonic within a term.
@@ -711,6 +713,7 @@ class RaftNode:
             return "stop"
         if not response.success:
             return "stop"
+        self._peer_acks[peer] = self.clock.now()
         self._next_index[peer] = self.log.snapshot_index + 1
         self._match_index[peer] = max(
             self._match_index.get(peer, 0), self.log.snapshot_index
@@ -767,7 +770,27 @@ class RaftNode:
             "last_log_term": self.log.last_term,
             "snapshot_index": self.log.snapshot_index,
             "snapshot_term": self.log.snapshot_term,
+            "quorum_confirmed": self._quorum_recently_confirmed(),
         }
+
+    def _quorum_recently_confirmed(self) -> bool:
+        """Return whether the leader recently heard from a majority.
+
+        The leader counts itself plus every peer that answered a current-term
+        AppendEntries or InstallSnapshot successfully inside one minimum
+        election-timeout window. A leader cut off from most followers stops
+        claiming quorum once those acknowledgements age out.
+        """
+        if self.role is not Role.LEADER:
+            return False
+        now = self.clock.now()
+        window = self._minimum_election_timeout
+        recent = 1
+        for peer in self.peers:
+            acked = self._peer_acks.get(peer)
+            if acked is not None and now - acked <= window:
+                recent += 1
+        return recent >= self.quorum
 
     def _become_follower(self, term: int) -> None:
         """Transition this node to follower state for the supplied term and leader."""
@@ -782,6 +805,7 @@ class RaftNode:
         self.leader_id = None
         self._pre_votes = set()
         self._pre_vote_term = None
+        self._peer_acks = {}
         self._reset_election_deadline()
         if previous_role is Role.LEADER:
             self.logger.info(
@@ -815,6 +839,7 @@ class RaftNode:
         self._pre_vote_term = None
         self._next_index = {peer: self.log.last_index + 1 for peer in self.peers}
         self._match_index = {peer: 0 for peer in self.peers}
+        self._peer_acks = {}
         self._reset_heartbeat_deadline()
         self.logger.info(
             "became leader node_id=%s term=%d last_log_index=%d",

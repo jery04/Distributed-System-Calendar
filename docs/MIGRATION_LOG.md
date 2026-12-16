@@ -1001,3 +1001,155 @@ regression.
   metric, transport state queries, send ordering and the parallel pool, with
   the measurements above.
 
+
+## T6 — Native cluster client and leader-side availability
+
+Date: 2026-12-15
+Branch: `main`, after PRE-T6 (`8096d55`)
+
+### Changes
+
+- Added `server/native/cluster.py` with `NativeRaftCluster`, the Ray-free
+  counterpart of `RaftCluster`. It keeps the same facade: `propose`,
+  `status`, `snapshot`, `accounts_snapshot`, `availability`, `conflicts`,
+  `sync`, `leader`, `statuses`, `call_leader` and the shared `NoLeaderError`.
+  - `PooledHttpClient` keeps one `http.client` keep-alive connection per
+    origin. A request reuses an idle connection instead of opening a new one
+    per call; non-reusable responses and transport failures discard the
+    connection.
+  - `SDCAL_CLUSTER_CLIENT_TIMEOUT` (default 3 s, overridable in the
+    constructor) sets the facade HTTP timeout. It is independent from the
+    replica transport timeout `SDCAL_RAFT_TRANSPORT_TIMEOUT` (default 0.1 s).
+  - Leader discovery performs two full `/status` sweeps. The candidate must
+    be the highest-term leader in both sweeps, keep the same term, and no
+    other replica may report a higher term. An isolated old-term leader is
+    never selected.
+  - `propose` keeps the three attempts, re-discovers the leader on each one
+    and preserves the existing 503 reasons. A leader that accepted a command
+    but could not commit it returns `None`, which `api.py` already maps to
+    `raft: command not committed (no quorum)`. A retry after an
+    unacknowledged commit is deduplicated by the FSM on `sender_id` +
+    `msg_id`.
+  - `status` keeps every public field (`leader_id`, `replicas`,
+    `expected_replicas`, `alive_replicas`, `quorum_size`, `quorum_available`,
+    `applied_index`) and adds `middleware: "native"`. `quorum_available`
+    requires both `alive_replicas >= quorum_size` and the leader's recent
+    majority confirmation, so an isolated leader is not reported ready.
+  - `availability` and `conflicts` read one leader snapshot and run
+    `_run_calendar_query` locally: no `ray.put`, no `ray.wait`, no actor.
+- `RaftNode.status()` now exposes `quorum_confirmed`. The leader counts
+  itself plus every peer that acknowledged a current-term `AppendEntries` or
+  `InstallSnapshot` inside one minimum election timeout. The record is reset
+  on every role change, so acknowledgements from an earlier leadership do
+  not count.
+- Added `server/native/auth.py`: `InternalAuth`, `resolve_internal_auth`,
+  the `X-SDCAL-Internal-Token` header and the `SDCAL_INTERNAL_TOKEN` /
+  `SDCAL_INTERNAL_DEV_MODE` variables. A missing token is a 401, a wrong
+  token is a 403, and startup refuses to expose an unauthenticated internal
+  surface unless `SDCAL_INTERNAL_DEV_MODE=1` is explicit.
+- `server/native/replica.py` protects `/propose`, `/snapshot`, `/metrics`,
+  `/metrics/reset` and the new leader read endpoints `/state`, `/accounts`
+  and `/sync`. `/health`, `/status` and `/message` stay public, as before.
+- `server/cmd/sdcal_replica.py` resolves the internal auth policy at startup
+  and passes it to `create_replica_app`.
+- Existing native tests now state their auth policy explicitly
+  (`InternalAuth.dev()` for in-process apps, `SDCAL_INTERNAL_TOKEN` for the
+  subprocess and multi-replica harnesses).
+
+### Configuration
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `SDCAL_CLUSTER_CLIENT_TIMEOUT` | `3.0` s | Facade HTTP timeout, separate from the replica transport |
+| `SDCAL_INTERNAL_TOKEN` | — | Shared secret required by every internal replica endpoint |
+| `SDCAL_INTERNAL_DEV_MODE` | unset | `1`/`true`/`yes`/`on` explicitly allows an unauthenticated internal surface |
+| `SDCAL_RAFT_TRANSPORT_TIMEOUT` | `0.1` s | Replica-to-replica Raft RPC timeout (T4, unchanged) |
+
+### Test-first sequence
+
+Before the implementation:
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -m pytest \
+  server/tests/test_cluster_contract.py server/tests/test_native_cluster.py -q
+```
+
+→ collection error: `ModuleNotFoundError: No module named 'server.native.cluster'`.
+
+After the implementation, the same command is green: **24 passed** (8 shared
+contract tests × 2 backends, plus 8 native client tests). The shared contract
+file parametrizes the same test functions over `RaftCluster` with a fake Ray
+and over `NativeRaftCluster` with local HTTP replicas; it is not a copy per
+backend.
+
+### Results
+
+- Contract + native client, Ray venv: **24 passed, 0 failed, 0 skipped**.
+- Contract + native client + internal auth, no-Ray venv: **29 passed, 0
+  failed, 0 skipped** in 3.84 s.
+- Real-replica facade tests (no-Ray venv, `-m integration`):
+  **4 passed, 0 failed, 0 skipped** — leader down and re-election, minority
+  partition with `SIGSTOP` and recovery, follower restart and catch-up, and
+  reads/writes through the facade.
+- `test_raft_node.py`, `test_raft_replication.py`, `test_raft_deferred.py`:
+  green, including the new
+  `test_leader_quorum_confirmation_requires_recent_majority_acks`.
+- Full suite with Ray (four consecutive runs): **411 passed, 1 failed, 0
+  skipped** in 334.18 s, 336.65 s, 336.43 s (`RAY_DEDUP_LOGS=0`) and 331.54 s.
+  All four failures are the known
+  `test_ray_placement.py::test_replica_follows_its_node_when_the_node_rejoins`
+  cluster-churn flake already documented under PRE-T6. The T6 diff does not
+  touch Ray transport, placement or supervisor code. Evidence that it is the
+  environment and not the Ray path:
+  - the failing test passes alone (12.30 s) and its module passes alone
+    (2 passed, 16.26 s);
+  - the six `test_ray_*` modules together are green: **26 passed, 0 failed,
+    0 skipped** in 70.53 s;
+  - the native integration block followed by `test_ray_placement.py` is green:
+    **19 passed, 0 failed, 0 skipped** in 240.15 s.
+  The failure only appears after the accumulated full suite: the supervisor
+  logs the victim replica and ticker recreation only near the end of the
+  test's 30 s window, and the recovery predicate (new `ray_node_id` and
+  `last_log_index == 1`) never becomes true in time.
+- Full no-Ray integration suite: **17 passed, 0 failed, 0 skipped** in
+  219.03 s.
+
+The contract cases cover the highest-term leader, three propose attempts, no
+leader, commit-before-response deduplication, every status field, leader
+reads, one-snapshot calendar queries and three read retries. The native-only
+cases cover two-sweep confirmation, the higher-term follower guard, the
+alive-count × confirmation conjunction, pooled connections, the independent
+client timeout, the internal token and the absence of Ray calls.
+
+PRE-T6 (a) and (b) remain as recorded above: the five stale-response cases
+and the send-ordering/parallel-send measurements (tick p99 264.88 ms → 137.89
+ms; healthy-follower gap max 271.60 ms → 127.7 ms).
+
+### Acceptance
+
+- Same facade and `NoLeaderError`: passed (shared contract tests).
+- Leader discovery picks the highest term and confirms it twice: passed.
+- An isolated leader is not ready and writes return the 503 no-quorum
+  reason: passed.
+- Three propose attempts and no duplicate after an unacknowledged commit:
+  passed.
+- Client HTTP timeout configurable and separate from the transport: passed.
+- Internal endpoints reject missing (401) and wrong (403) tokens: passed.
+- Ray path unchanged: all six `test_ray_*` modules green (26 passed, 0
+  skipped); the full suite's only failure is the pre-existing placement flake
+  described under Results.
+- Real replicas: leader down, `SIGSTOP` minority and restart: passed.
+
+### Commits
+
+- `feat: native RaftCluster client and leader-side availability` — this
+  section, the facade, internal auth, protected read endpoints, the leader
+  `quorum_confirmed` signal, contract/native/auth tests and the real-replica
+  facade scenarios.
+
+### Open issues
+
+- *(For T7.)* `sdcald` still defaults to the Ray runtime; `NativeRaftCluster`
+  is not wired into the API entrypoint yet.
+- *(For T8.)* Replica containers do not receive `SDCAL_INTERNAL_TOKEN` from
+  the deployment scripts yet; the multi-process harness does.

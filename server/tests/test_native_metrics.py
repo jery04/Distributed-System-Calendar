@@ -12,6 +12,7 @@ import uvicorn
 from fastapi.testclient import TestClient
 
 from server.native.metrics import ReplicaMetrics
+from server.native.auth import InternalAuth
 from server.native.replica import ReplicaRuntime, create_replica_app
 from server.ray_app.consensus.codec import encode
 from server.ray_app.consensus.messages import AppendEntries, PreVote, PreVoteResponse
@@ -166,7 +167,9 @@ def test_propose_endpoint_returns_the_command_result():
     )
     runtime = ReplicaRuntime(replica, replica_id="n0", tick_interval=0.5)
 
-    with TestClient(create_replica_app(runtime)) as client:
+    with TestClient(
+        create_replica_app(runtime, internal_auth=InternalAuth.dev())
+    ) as client:
         response = client.post("/propose", json={"msg_id": "m1"})
 
     assert response.status_code == 200
@@ -180,7 +183,9 @@ def test_propose_endpoint_maps_not_leader_and_pending_commands():
         error=NotLeaderError("n2")
     )
     runtime = ReplicaRuntime(not_leader, replica_id="n0", tick_interval=0.5)
-    with TestClient(create_replica_app(runtime)) as client:
+    with TestClient(
+        create_replica_app(runtime, internal_auth=InternalAuth.dev())
+    ) as client:
         response = client.post("/propose", json={"msg_id": "m1"})
 
     assert response.status_code == 409
@@ -191,7 +196,9 @@ def test_propose_endpoint_maps_not_leader_and_pending_commands():
 
     pending = InstrumentedReplica(result=None)
     runtime = ReplicaRuntime(pending, replica_id="n0", tick_interval=0.5)
-    with TestClient(create_replica_app(runtime)) as client:
+    with TestClient(
+        create_replica_app(runtime, internal_auth=InternalAuth.dev())
+    ) as client:
         response = client.post("/propose", json={"msg_id": "m1"})
 
     assert response.status_code == 503
@@ -203,7 +210,9 @@ def test_snapshot_endpoint_reports_whether_it_compacted():
     replica = InstrumentedReplica()
     runtime = ReplicaRuntime(replica, replica_id="n0", tick_interval=0.5)
 
-    with TestClient(create_replica_app(runtime)) as client:
+    with TestClient(
+        create_replica_app(runtime, internal_auth=InternalAuth.dev())
+    ) as client:
         response = client.post("/snapshot")
 
     assert response.status_code == 200
@@ -221,7 +230,9 @@ def test_metrics_endpoints_expose_and_reset_the_series():
     runtime = ReplicaRuntime(replica, replica_id="n0", tick_interval=0.5)
     runtime.tick()
 
-    with TestClient(create_replica_app(runtime)) as client:
+    with TestClient(
+        create_replica_app(runtime, internal_auth=InternalAuth.dev())
+    ) as client:
         before = client.get("/metrics").json()
         reset = client.post("/metrics/reset").json()
         after = client.get("/metrics").json()
@@ -268,7 +279,7 @@ def test_replica_server_serves_sync_endpoints_in_threads():
     """Verify a blocked /message does not serialize /health behind it."""
     replica = BlockingReplica()
     runtime = ReplicaRuntime(replica, replica_id="n0", tick_interval=0.5)
-    app = create_replica_app(runtime)
+    app = create_replica_app(runtime, internal_auth=InternalAuth.dev())
 
     endpoint = next(
         route.endpoint

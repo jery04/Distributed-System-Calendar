@@ -1,0 +1,509 @@
+"""Tests specific to the native cluster client behavior."""
+
+import copy
+import json
+import threading
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+from fastapi.testclient import TestClient
+
+from server.native.auth import INTERNAL_TOKEN_HEADER
+from server.native.cluster import NativeRaftCluster
+from server.native.transport import transport_from_environment
+from server.ray_app import api
+from server.ray_app import raft_cluster as ray_cluster_module
+from server.ray_app.raft_cluster import NoLeaderError
+
+TOKEN = "native-cluster-test-internal-token"
+
+SNAPSHOT = {
+    "events": {
+        "alice:event-1": {
+            "uid": "alice:event-1",
+            "state": "CONFIRMED",
+            "organizer": "alice",
+            "kind": "personal",
+            "participants": [],
+            "visibility": "private",
+            "payload": {
+                "title": "Cita",
+                "start": "2026-11-21T09:00:00Z",
+                "end": "2026-11-21T10:00:00Z",
+            },
+        }
+    },
+    "attendance": {},
+    "counters": {},
+    "calendar_shares": {},
+    "busy": {},
+    "applied_index": 4,
+}
+
+
+class ReusableThreadingHTTPServer(ThreadingHTTPServer):
+    """Threaded HTTP/1.1 test server preserving keep-alive connections."""
+
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+class FakeNativeCluster:
+    """Collection of local HTTP replica endpoints for client tests."""
+
+    def __init__(self, size=5, token=TOKEN, status_delay=0.0):
+        """Start the requested number of local replica servers."""
+        self.token = token
+        self.status_delay = status_delay
+        self.lock = threading.Lock()
+        self.node_sequences = {}
+        self.status_requests = []
+        self.propose_requests = []
+        self.state_requests = []
+        self.auth_rejections = []
+        self.connection_count = 0
+        self.snapshot = copy.deepcopy(SNAPSHOT)
+        self.accounts = {"alice": {"password_salt": "s", "password_hash": "h"}}
+        self.sync_data = {"entries": [{"index": 1}], "next": 1, "as_of": 4}
+        self.servers = []
+        self.threads = []
+        self.urls = {}
+        for index in range(size):
+            node_id = f"n{index}"
+            server = self._server(node_id)
+            self.servers.append(server)
+            thread = threading.Thread(
+                target=server.serve_forever,
+                kwargs={"poll_interval": 0.01},
+                daemon=True,
+            )
+            thread.start()
+            self.threads.append(thread)
+            host, port = server.server_address[:2]
+            self.urls[node_id] = f"http://{host}:{port}"
+
+    def set_nodes(self, **nodes):
+        """Set one status response per node, consuming sequences if needed."""
+        with self.lock:
+            for node_id, value in nodes.items():
+                if isinstance(value, list):
+                    self.node_sequences[node_id] = list(value)
+                else:
+                    self.node_sequences[node_id] = [value]
+
+    def status_for(self, node_id):
+        """Return and consume the next configured status for ``node_id``."""
+        with self.lock:
+            self.status_requests.append(node_id)
+            sequence = self.node_sequences.get(node_id, [])
+            if not sequence:
+                return None
+            if len(sequence) == 1:
+                return copy.deepcopy(sequence[0])
+            return copy.deepcopy(sequence.pop(0))
+
+    def _server(self, node_id):
+        """Create the request handler for one replica endpoint."""
+        cluster = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, format, *args):
+                """Silence request logging during tests."""
+                del format, args
+
+            def setup(self):
+                """Count accepted TCP connections."""
+                with cluster.lock:
+                    cluster.connection_count += 1
+                super().setup()
+
+            def _send_json(self, status, payload):
+                """Send one JSON response with its content length."""
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _authorized(self):
+                """Require the configured shared token."""
+                token = self.headers.get(INTERNAL_TOKEN_HEADER)
+                if token != cluster.token:
+                    status = 401 if token is None else 403
+                    with cluster.lock:
+                        cluster.auth_rejections.append((status, self.path))
+                    self._send_json(
+                        status,
+                        {
+                            "detail": {
+                                "reason": "internal_token_required"
+                                if status == 401
+                                else "internal_token_invalid"
+                            }
+                        },
+                    )
+                    return False
+                return True
+
+            def _status(self):
+                """Return one configured node status."""
+                return cluster.status_for(node_id)
+
+            def do_GET(self):
+                """Serve status, state, accounts and sync endpoints."""
+                parsed = urllib.parse.urlsplit(self.path)
+                if parsed.path == "/status":
+                    if cluster.status_delay:
+                        time.sleep(cluster.status_delay)
+                    status = self._status()
+                    if status is None:
+                        self._send_json(404, {"detail": "unknown replica"})
+                    else:
+                        self._send_json(200, status)
+                    return
+                if not self._authorized():
+                    return
+                if parsed.path == "/state":
+                    query = urllib.parse.parse_qs(parsed.query)
+                    include_log = query.get(
+                        "include_log", ["false"]
+                    )[0].lower() in ("1", "true", "yes")
+                    with cluster.lock:
+                        cluster.state_requests.append((node_id, include_log))
+                    payload = copy.deepcopy(cluster.snapshot)
+                    if include_log:
+                        payload["log"] = [{"index": 1}]
+                    self._send_json(200, payload)
+                    return
+                if parsed.path == "/accounts":
+                    self._send_json(200, copy.deepcopy(cluster.accounts))
+                    return
+                if parsed.path == "/sync":
+                    self._send_json(200, copy.deepcopy(cluster.sync_data))
+                    return
+                self._send_json(404, {"detail": "not found"})
+
+            def do_POST(self):
+                """Serve authoritative proposal responses."""
+                parsed = urllib.parse.urlsplit(self.path)
+                if parsed.path != "/propose":
+                    self._send_json(404, {"detail": "not found"})
+                    return
+                if not self._authorized():
+                    return
+                length = int(self.headers.get("Content-Length", "0"))
+                command = json.loads(self.rfile.read(length) or b"{}")
+                with cluster.lock:
+                    cluster.propose_requests.append((node_id, command))
+                    status = cluster.node_sequences.get(node_id, [{}])[0]
+                if (
+                    status.get("role") != "leader"
+                    or not status.get("quorum_confirmed", False)
+                ):
+                    self._send_json(
+                        503,
+                        {"detail": {"reason": "raft: command not committed"}},
+                    )
+                    return
+                self._send_json(
+                    200,
+                    {
+                        "code": 200,
+                        "deduplicated": False,
+                        "applied_index": status.get("last_applied", 0) + 1,
+                        "result": {"ok": True},
+                    },
+                )
+
+        return ReusableThreadingHTTPServer(("127.0.0.1", 0), Handler)
+
+    def client(self, **kwargs):
+        """Create a NativeRaftCluster bound to these endpoints."""
+        return NativeRaftCluster(
+            self.urls, internal_token=TOKEN, client_timeout=0.5, **kwargs
+        )
+
+    def close(self):
+        """Stop every local test server."""
+        for server in self.servers:
+            server.shutdown()
+            server.server_close()
+        for thread in self.threads:
+            thread.join(timeout=2.0)
+
+
+@pytest.fixture
+def fake_cluster():
+    """Start and tear down five local fake replica servers."""
+    cluster = FakeNativeCluster()
+    try:
+        yield cluster
+    finally:
+        cluster.close()
+
+
+def leader_status(node="n0", term=4, applied=9, confirmed=False):
+    """Build a status payload for a replica claiming leadership."""
+    return {
+        "node_id": node,
+        "role": "leader",
+        "term": term,
+        "leader_id": node,
+        "last_applied": applied,
+        "commit_index": applied,
+        "last_log_index": applied,
+        "quorum_confirmed": confirmed,
+    }
+
+
+def follower_status(leader="n0", term=4, applied=9, node="n1"):
+    """Build a follower status payload."""
+    return {
+        "node_id": node,
+        "role": "follower",
+        "term": term,
+        "leader_id": leader,
+        "last_applied": applied,
+        "commit_index": applied,
+        "last_log_index": applied,
+        "quorum_confirmed": False,
+    }
+
+
+def test_native_cluster_rejects_unconfirmed_leader_quorum_and_writes(
+    fake_cluster, monkeypatch
+):
+    """Verify an isolated leader is not ready and its write returns 503."""
+    fake_cluster.set_nodes(
+        n0=leader_status(confirmed=False),
+        n1=follower_status(node="n1"),
+        n2=follower_status(node="n2"),
+        n3=follower_status(node="n3"),
+        n4=follower_status(node="n4"),
+    )
+    cluster = fake_cluster.client()
+
+    status = cluster.status()
+    assert status["leader_id"] == "n0"
+    assert status["alive_replicas"] == 5
+    assert status["quorum_size"] == 3
+    assert status["quorum_available"] is False
+    assert status["applied_index"] == 9
+
+    monkeypatch.setenv(
+        "SDCAL_AUTH_SECRET", "test-signing-secret-that-is-at-least-32-bytes"
+    )
+    monkeypatch.setenv(
+        "SDCAL_API_TOKENS", json.dumps({"alice": "a" * 40})
+    )
+    api.set_cluster(cluster)
+    try:
+        with TestClient(api.app) as client:
+            ready = client.get("/ready")
+            assert ready.status_code == 503
+            assert ready.json()["detail"]["reason"] == "cluster_not_ready"
+            response = client.post(
+                "/v1/commands",
+                json={
+                    "deployment_id": "dep1",
+                    "group_id": "team",
+                    "msg_id": "01J00000000000000000000002",
+                    "type": "REQUEST",
+                    "uid": "alice:01J00000000000000000000001",
+                    "sender_id": "alice",
+                    "key_id": "key1",
+                    "sequence": 1,
+                    "seen_sequence": 0,
+                    "client_sent_at": "2026-11-21T00:00:00Z",
+                    "payload": {"title": "Prueba"},
+                },
+                headers={"Authorization": f"Bearer {'a' * 40}"},
+            )
+    finally:
+        api.set_cluster(None)
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["reason"] == (
+        "raft: command not committed (no quorum)"
+    )
+    assert [node for node, _ in fake_cluster.propose_requests] == ["n0"]
+    cluster.close()
+
+
+def test_native_cluster_confirms_leader_with_a_second_query(fake_cluster):
+    """Verify a stale old-term leader is rejected by the confirmation sweep."""
+    fake_cluster.set_nodes(
+        n0=[
+            leader_status(term=2, confirmed=True),
+            follower_status(leader="n1", term=3, node="n0"),
+        ],
+        n1=[
+            follower_status(leader="n0", term=2, node="n1"),
+            leader_status(node="n1", term=3, confirmed=True),
+        ],
+        n2=[
+            follower_status(leader="n0", term=2, node="n2"),
+            follower_status(leader="n1", term=3, node="n2"),
+        ],
+        n3=[
+            follower_status(leader="n0", term=2, node="n3"),
+            follower_status(leader="n1", term=3, node="n3"),
+        ],
+        n4=[
+            follower_status(leader="n0", term=2, node="n4"),
+            follower_status(leader="n1", term=3, node="n4"),
+        ],
+    )
+    cluster = fake_cluster.client()
+
+    assert cluster.leader() is None
+    assert cluster.leader() == "n1"
+    assert len(fake_cluster.status_requests) >= 15
+    cluster.close()
+
+
+def test_native_cluster_rechecks_leader_term_against_all_replicas(fake_cluster):
+    """Verify a higher-term follower invalidates an old leader candidate."""
+    fake_cluster.set_nodes(
+        n0=leader_status(term=1, confirmed=True),
+        n1=follower_status(leader="n0", term=2, node="n1"),
+        n2=follower_status(leader="n0", term=2, node="n2"),
+        n3=follower_status(leader="n0", term=2, node="n3"),
+        n4=follower_status(leader="n0", term=2, node="n4"),
+    )
+    cluster = fake_cluster.client()
+
+    assert cluster.leader() is None
+    cluster.close()
+
+
+def test_native_cluster_requires_both_alive_quorum_and_leader_confirmation(
+    fake_cluster,
+):
+    """Verify alive count below quorum overrides a stale confirmation flag."""
+    fake_cluster.set_nodes(n0=leader_status(term=4, confirmed=True))
+    cluster = fake_cluster.client()
+
+    status = cluster.status()
+
+    assert status["alive_replicas"] == 1
+    assert status["quorum_size"] == 3
+    assert status["quorum_available"] is False
+    cluster.close()
+
+
+def test_native_cluster_reuses_pooled_http_connections():
+    """Verify repeated status queries reuse one kept-alive connection."""
+    fake = FakeNativeCluster(size=1)
+    fake.set_nodes(n0=leader_status(term=1, confirmed=True))
+    cluster = NativeRaftCluster(
+        {"n0": fake.urls["n0"]},
+        internal_token=TOKEN,
+        client_timeout=0.5,
+    )
+    try:
+        assert cluster.statuses()["n0"]["role"] == "leader"
+        assert cluster.statuses()["n0"]["role"] == "leader"
+        assert len(fake.status_requests) == 2
+        assert fake.connection_count == 1
+    finally:
+        cluster.close()
+        fake.close()
+
+
+def test_native_cluster_client_timeout_is_configurable_and_separate(
+    monkeypatch,
+):
+    """Verify client HTTP timeout is independent from transport timeout."""
+    fake = FakeNativeCluster(size=1, status_delay=0.2)
+    fake.set_nodes(n0=leader_status(term=1, confirmed=True))
+    try:
+        monkeypatch.setenv("SDCAL_RAFT_TRANSPORT_TIMEOUT", "0.01")
+        monkeypatch.setenv("SDCAL_CLUSTER_CLIENT_TIMEOUT", "1.0")
+        cluster = NativeRaftCluster(
+            {"n0": fake.urls["n0"]}, internal_token=TOKEN
+        )
+        try:
+            assert cluster.client_timeout == 1.0
+            assert transport_from_environment({}).timeout == 0.01
+            assert cluster.statuses()["n0"]["role"] == "leader"
+        finally:
+            cluster.close()
+
+        short = NativeRaftCluster(
+            {"n0": fake.urls["n0"]},
+            internal_token=TOKEN,
+            client_timeout=0.05,
+        )
+        try:
+            started = time.monotonic()
+            assert short.statuses() == {}
+            assert time.monotonic() - started < 0.19
+        finally:
+            short.close()
+
+        monkeypatch.setenv("SDCAL_CLUSTER_CLIENT_TIMEOUT", "0")
+        with pytest.raises(ValueError, match="client timeout"):
+            NativeRaftCluster({"n0": fake.urls["n0"]})
+    finally:
+        fake.close()
+
+
+def test_native_cluster_sends_configured_internal_token(fake_cluster):
+    """Verify protected leader endpoints receive the shared secret."""
+    fake_cluster.set_nodes(n0=leader_status(term=1, confirmed=True))
+    cluster = fake_cluster.client()
+
+    assert cluster.accounts_snapshot() == fake_cluster.accounts
+    assert fake_cluster.state_requests == []
+    cluster.close()
+
+    wrong = NativeRaftCluster(
+        {"n0": fake_cluster.urls["n0"]},
+        internal_token="wrong-token",
+        client_timeout=0.5,
+    )
+    try:
+        with pytest.raises(NoLeaderError):
+            wrong.accounts_snapshot()
+    finally:
+        wrong.close()
+    assert fake_cluster.auth_rejections
+    assert all(status == 403 for status, _ in fake_cluster.auth_rejections)
+
+
+class ExplodingRay:
+    """Ray stand-in that fails if native code touches object-store APIs."""
+
+    def put(self, value):
+        """Fail any native call to ray.put."""
+        raise AssertionError("native availability must not call ray.put")
+
+    def wait(self, *args, **kwargs):
+        """Fail any native call to ray.wait."""
+        raise AssertionError("native availability must not call ray.wait")
+
+
+def test_native_cluster_availability_uses_one_snapshot_without_ray(
+    fake_cluster, monkeypatch
+):
+    """Verify availability is computed locally from one leader snapshot."""
+    fake_cluster.set_nodes(n0=leader_status(term=1, confirmed=True))
+    monkeypatch.setattr(ray_cluster_module, "ray", ExplodingRay())
+    cluster = fake_cluster.client()
+
+    result = cluster.availability(
+        ["alice"],
+        "2026-11-21T09:30:00Z",
+        "2026-11-21T10:30:00Z",
+        None,
+    )
+
+    assert result == {"users": {"alice": "busy"}, "as_of": 4}
+    assert fake_cluster.state_requests == [("n0", False)]
+    cluster.close()

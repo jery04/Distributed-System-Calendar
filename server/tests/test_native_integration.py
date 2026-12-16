@@ -15,6 +15,9 @@ from typing import Any, Dict, Iterable, List, Optional
 import httpx
 import pytest
 
+from server.native.auth import INTERNAL_TOKEN_HEADER
+from server.native.cluster import NativeRaftCluster
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SIZE = 5
 DEFAULT_TICK_INTERVAL = 0.05
@@ -22,6 +25,7 @@ DEFAULT_ELECTION_TIMEOUT = (0.5, 1.5)
 DEFAULT_HEARTBEAT_INTERVAL = 0.05
 DEFAULT_TRANSPORT_TIMEOUT = 0.1
 DEFAULT_TRANSPORT_COOLDOWN = 0.5
+DEFAULT_INTERNAL_TOKEN = "test-native-cluster-internal-token"
 
 
 def free_port(used: Optional[set] = None) -> int:
@@ -77,6 +81,7 @@ class NativeCluster:
         heartbeat_interval: float = DEFAULT_HEARTBEAT_INTERVAL,
         transport_timeout: float = DEFAULT_TRANSPORT_TIMEOUT,
         transport_cooldown: float = DEFAULT_TRANSPORT_COOLDOWN,
+        internal_token: str = DEFAULT_INTERNAL_TOKEN,
     ) -> None:
         """Reserve one port per replica and prepare the shared settings."""
         self.data_dir = Path(data_dir)
@@ -95,11 +100,13 @@ class NativeCluster:
         self.heartbeat_interval = heartbeat_interval
         self.transport_timeout = transport_timeout
         self.transport_cooldown = transport_cooldown
+        self.internal_token = internal_token
         self.processes: Dict[str, subprocess.Popen] = {}
         self.log_files: Dict[str, Any] = {}
         self.suspended: set = set()
         self.client = httpx.Client(
-            timeout=httpx.Timeout(15.0, connect=2.0)
+            timeout=httpx.Timeout(15.0, connect=2.0),
+            headers={INTERNAL_TOKEN_HEADER: internal_token},
         )
 
     def __enter__(self) -> "NativeCluster":
@@ -146,6 +153,7 @@ class NativeCluster:
                 "SDCAL_RAFT_TRANSPORT_FAILURE_COOLDOWN": str(
                     self.transport_cooldown
                 ),
+                "SDCAL_INTERNAL_TOKEN": self.internal_token,
             }
         )
         log_path = self.data_dir / f"{node_id}.log"
@@ -274,6 +282,14 @@ class NativeCluster:
                 self.url(node_id, "/metrics/reset")
             )
             response.raise_for_status()
+
+    def raft_cluster(self, client_timeout: float = 0.5) -> NativeRaftCluster:
+        """Build the native cluster facade over these replica processes."""
+        return NativeRaftCluster(
+            self.peers,
+            internal_token=self.internal_token,
+            client_timeout=client_timeout,
+        )
 
     def propose(self, node_id: str, command: Dict[str, Any]) -> httpx.Response:
         """Send one client command to a replica."""
@@ -787,3 +803,168 @@ def test_leader_with_two_hung_followers_keeps_quorum(tmp_path):
         for node_id in hung:
             cluster.wait_follower_of(node_id, leader)
         cluster.wait_all_applied(target, timeout=30.0)
+
+
+@pytest.mark.integration
+def test_native_cluster_facade_serves_real_replica_reads_and_writes(tmp_path):
+    """Verify the native cluster facade against five real replicas."""
+    with NativeCluster(tmp_path / "cluster-facade") as cluster:
+        leader = cluster.wait_leader()
+        client = cluster.raft_cluster()
+        try:
+            cluster.wait_for(
+                lambda: client.status()["quorum_available"],
+                description="leader quorum confirmation",
+            )
+            status = client.status()
+            assert status["middleware"] == "native"
+            assert status["leader_id"] == leader
+            assert status["alive_replicas"] == 5
+            assert status["quorum_size"] == 3
+
+            command = request_command(1)
+            result = client.propose(command)
+            assert result["code"] == 200
+            assert result["deduplicated"] is False
+            index = cluster.status(leader)["last_log_index"]
+            cluster.wait_all_applied(index)
+
+            snapshot = client.snapshot()
+            assert snapshot["applied_index"] >= result["applied_index"]
+            assert command["uid"] in snapshot["events"]
+            assert client.accounts_snapshot() == {}
+
+            availability = client.availability(
+                ["alice"],
+                "2026-11-21T00:00:00Z",
+                "2026-11-22T00:00:00Z",
+                "alice",
+            )
+            assert availability["as_of"] == snapshot["applied_index"]
+            conflicts = client.conflicts(
+                "alice",
+                "2026-11-21T00:00:00Z",
+                "2026-11-22T00:00:00Z",
+            )
+            assert conflicts["as_of"] == snapshot["applied_index"]
+            page = client.sync(0, 100, "alice", False)
+            assert page["as_of"] == snapshot["applied_index"]
+            assert any(
+                entry["command"]["uid"] == command["uid"]
+                for entry in page["entries"]
+            )
+        finally:
+            client.close()
+
+
+@pytest.mark.integration
+def test_native_cluster_facade_follows_a_new_leader(tmp_path):
+    """Verify leader discovery moves to the newly elected leader."""
+    with NativeCluster(tmp_path / "cluster-leader-loss") as cluster:
+        old_leader = cluster.wait_leader()
+        client = cluster.raft_cluster()
+        try:
+            first = client.propose(request_command(1))
+            assert first["code"] == 200
+            cluster.wait_all_applied(
+                cluster.status(old_leader)["last_log_index"]
+            )
+
+            cluster.kill(old_leader)
+            new_leader = cluster.wait_leader()
+            assert new_leader != old_leader
+            cluster.wait_for(
+                lambda: (
+                    client.status()["leader_id"] == new_leader
+                    and client.status()["quorum_available"]
+                ),
+                timeout=20.0,
+                description="native cluster facade leader discovery",
+            )
+
+            second = client.propose(request_command(2))
+            assert second["code"] == 200
+            cluster.wait_all_applied(
+                cluster.status(new_leader)["last_log_index"]
+            )
+            snapshot = client.snapshot()
+            assert request_command(1)["uid"] in snapshot["events"]
+            assert request_command(2)["uid"] in snapshot["events"]
+        finally:
+            client.close()
+
+
+@pytest.mark.integration
+def test_native_cluster_facade_reports_minority_partition(tmp_path):
+    """Verify SIGSTOPped followers remove quorum and writes wait for recovery."""
+    with NativeCluster(tmp_path / "cluster-minority") as cluster:
+        leader = cluster.wait_leader()
+        followers = [
+            node_id for node_id in cluster.alive if node_id != leader
+        ]
+        for node_id in followers[:3]:
+            cluster.kill(node_id, signal.SIGSTOP)
+        cluster.wait_for(
+            lambda: cluster.status(leader).get("quorum_confirmed") is False,
+            timeout=10.0,
+            description="leader loses recent majority confirmation",
+        )
+
+        client = cluster.raft_cluster()
+        try:
+            status = client.status()
+            assert status["alive_replicas"] <= 2
+            assert status["quorum_available"] is False
+            assert client.propose(request_command(1)) is None
+
+            for node_id in followers[:3]:
+                cluster.resume(node_id)
+            cluster.wait_leader()
+            cluster.wait_for(
+                lambda: client.status()["quorum_available"],
+                timeout=20.0,
+                description="quorum recovery after SIGCONT",
+            )
+            recovered = client.propose(request_command(2))
+            assert recovered["code"] == 200
+        finally:
+            client.close()
+
+
+@pytest.mark.integration
+def test_native_cluster_facade_continues_after_a_replica_restart(tmp_path):
+    """Verify writes continue with four replicas and a restart catches up."""
+    with NativeCluster(tmp_path / "cluster-restart") as cluster:
+        leader = cluster.wait_leader()
+        follower = next(
+            node_id for node_id in cluster.alive if node_id != leader
+        )
+        client = cluster.raft_cluster()
+        try:
+            first = client.propose(request_command(1))
+            assert first["code"] == 200
+            cluster.wait_all_applied(
+                cluster.status(leader)["last_log_index"]
+            )
+
+            cluster.kill(follower)
+            second = client.propose(request_command(2))
+            assert second["code"] == 200
+            target = cluster.status(leader)["last_log_index"]
+            cluster.wait_all_applied(
+                target, nodes=[n for n in cluster.alive if n != follower]
+            )
+
+            cluster.restart(follower)
+            cluster.wait_follower_of(follower, leader)
+            cluster.wait_all_applied(target, nodes=[follower])
+            cluster.wait_for(
+                lambda: client.status()["alive_replicas"] == 5,
+                timeout=20.0,
+                description="restarted replica visible to the facade",
+            )
+            snapshot = client.snapshot()
+            assert request_command(1)["uid"] in snapshot["events"]
+            assert request_command(2)["uid"] in snapshot["events"]
+        finally:
+            client.close()
