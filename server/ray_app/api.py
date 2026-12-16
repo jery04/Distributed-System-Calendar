@@ -6,18 +6,9 @@ try:
 except ImportError:
     FastAPI = None
 
-try:
-    import ray
-except ImportError:
-    ray = None
-
 _QUERY_TIMEOUT_ERRORS = (TimeoutError,)
-if ray is not None:
-    ray_timeout_error = getattr(ray.exceptions, "GetTimeoutError", None)
-    if isinstance(ray_timeout_error, type):
-        _QUERY_TIMEOUT_ERRORS += (ray_timeout_error,)
 
-from .coordinator import Coordinator, CoordinatorActor
+from .coordinator import Coordinator
 from .fsm import (
     event_calendar_shares,
     event_view_for_user,
@@ -31,57 +22,39 @@ from .auth import (
     normalize_user_id,
     verify_password,
 )
-from .raft_cluster import NoLeaderError, RaftCluster
+from .raft_cluster import NoLeaderError
 from .ratelimit import limiter_from_environment
 
 
 local_coordinator = Coordinator()
-coordinator_actor: Optional[Any] = None
-raft_cluster: Optional[RaftCluster] = None
+raft_cluster: Optional[Any] = None
 auth_limiter = limiter_from_environment()
 
 
-def set_cluster(cluster: Optional[RaftCluster]) -> None:
+def set_cluster(cluster: Optional[Any]) -> None:
     """Attach (or detach) the Raft cluster used by the API."""
     global raft_cluster
     raft_cluster = cluster
 
 
-def reset_coordinator() -> None:
-    """Drop the cached coordinator handle after the Ray head restarts."""
-    global coordinator_actor
-    coordinator_actor = None
-
-
-def get_cluster() -> Optional[RaftCluster]:
+def get_cluster() -> Optional[Any]:
     """Return the active Raft cluster, if one is configured."""
     return raft_cluster
 
 
 def get_coordinator():
-    """Return the local coordinator or its named Ray actor."""
-    global coordinator_actor
-    if ray is not None and ray.is_initialized():
-        if coordinator_actor is None:
-            coordinator_actor = CoordinatorActor.options(
-                name="sdcal-coordinator", get_if_exists=True
-            ).remote()
-        return coordinator_actor
+    """Return the local coordinator."""
     return local_coordinator
 
 
 def call_coordinator(method: str, *args):
-    """Call coordinator."""
+    """Call a method on the local coordinator."""
     coordinator = get_coordinator()
-    if ray is not None and isinstance(coordinator, ray.actor.ActorHandle):
-        return getattr(coordinator, method).remote(*args)
     return getattr(coordinator, method)(*args)
 
 
 def resolve(result: Any) -> Any:
-    """Resolve."""
-    if ray is not None and isinstance(result, ray.ObjectRef):
-        result = ray.get(result)
+    """Return an already-resolved coordinator result."""
     return result
 
 
@@ -194,7 +167,7 @@ def _enforce_auth_rate_limit(request, route: str) -> None:
     )
 
 
-app = FastAPI(title="SD Calendario sobre Ray") if FastAPI is not None else None
+app = FastAPI(title="SD Calendario") if FastAPI is not None else None
 
 
 def _account_snapshot() -> Dict[str, Any]:

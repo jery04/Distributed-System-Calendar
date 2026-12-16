@@ -14,7 +14,6 @@ from server.native.auth import INTERNAL_TOKEN_HEADER
 from server.native.cluster import NativeRaftCluster
 from server.native.transport import transport_from_environment
 from server.ray_app import api
-from server.ray_app import raft_cluster as ray_cluster_module
 from server.ray_app.raft_cluster import NoLeaderError
 
 TOKEN = "native-cluster-test-internal-token"
@@ -477,24 +476,9 @@ def test_native_cluster_sends_configured_internal_token(fake_cluster):
     assert all(status == 403 for status, _ in fake_cluster.auth_rejections)
 
 
-class ExplodingRay:
-    """Ray stand-in that fails if native code touches object-store APIs."""
-
-    def put(self, value):
-        """Fail any native call to ray.put."""
-        raise AssertionError("native availability must not call ray.put")
-
-    def wait(self, *args, **kwargs):
-        """Fail any native call to ray.wait."""
-        raise AssertionError("native availability must not call ray.wait")
-
-
-def test_native_cluster_availability_uses_one_snapshot_without_ray(
-    fake_cluster, monkeypatch
-):
+def test_native_cluster_availability_uses_one_snapshot(fake_cluster):
     """Verify availability is computed locally from one leader snapshot."""
     fake_cluster.set_nodes(n0=leader_status(term=1, confirmed=True))
-    monkeypatch.setattr(ray_cluster_module, "ray", ExplodingRay())
     cluster = fake_cluster.client()
 
     result = cluster.availability(
@@ -507,14 +491,6 @@ def test_native_cluster_availability_uses_one_snapshot_without_ray(
     assert result == {"users": {"alice": "busy"}, "as_of": 4}
     assert fake_cluster.state_requests == [("n0", False)]
     cluster.close()
-
-
-class AnyTouchRay:
-    """Ray stand-in that fails on any attribute access at all."""
-
-    def __getattr__(self, name):
-        """Fail if the native API path reads any Ray attribute."""
-        raise AssertionError(f"native API must not touch ray.{name}")
 
 
 class StubNativeApiCluster:
@@ -559,13 +535,13 @@ class StubNativeApiCluster:
         return {"code": 200, "applied_index": 5, "result": {"ok": True}}
 
 
-def test_api_native_cluster_routes_never_touch_ray(monkeypatch):
-    """Verify every API route works with a native cluster and no Ray access."""
+def test_api_native_cluster_routes(monkeypatch):
+    """Verify every API route works with a native cluster."""
     monkeypatch.setenv(
         "SDCAL_AUTH_SECRET", "test-signing-secret-that-is-at-least-32-bytes"
     )
     monkeypatch.setenv("SDCAL_API_TOKENS", json.dumps({"alice": "a" * 40}))
-    monkeypatch.setattr(api, "ray", AnyTouchRay())
+    assert not hasattr(api, "ray")
     api.set_cluster(StubNativeApiCluster())
     headers = {"Authorization": f"Bearer {'a' * 40}"}
     try:

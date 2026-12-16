@@ -1,8 +1,9 @@
 """Tests for the transport seam of a Raft replica."""
+import pytest
+
 from server.ray_app.consensus.node import Role
 from server.ray_app.consensus.transport import InMemoryNetwork
 from server.ray_app.raft_actor import RaftReplica
-from server.ray_app.raft_transport import RayTransport
 
 
 def test_replica_uses_injected_in_memory_transport(tmp_path):
@@ -32,11 +33,7 @@ def test_replica_uses_injected_in_memory_transport(tmp_path):
             replica.close()
 
 
-def test_replica_defaults_to_ray_transport(tmp_path):
-    """Verify that omitting the transport preserves the Ray-backed default."""
-    replica = RaftReplica("n0", [], str(tmp_path / "n0.db"))
-
-    try:
-        assert isinstance(replica.node.transport, RayTransport)
-    finally:
-        replica.close()
+def test_replica_requires_an_explicit_transport(tmp_path):
+    """Verify that a replica refuses to start without an injected transport."""
+    with pytest.raises(ValueError, match="transport"):
+        RaftReplica("n0", [], str(tmp_path / "n0.db"))

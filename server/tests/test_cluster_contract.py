@@ -1,20 +1,16 @@
-"""Shared contract tests for the Ray and native cluster facades."""
+"""Shared contract tests for the native cluster facade."""
 
 import copy
 import json
 import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from types import SimpleNamespace
 
 import pytest
 
 from server.native.auth import INTERNAL_TOKEN_HEADER
 from server.native.cluster import NativeRaftCluster
-from server.ray_app import raft_cluster as ray_cluster_module
-from server.ray_app.consensus.node import NotLeaderError
-from server.ray_app.raft_cluster import NoLeaderError, RaftCluster
-from server.ray_app.raft_transport import DEFAULT_ACTOR_PREFIX
+from server.ray_app.raft_cluster import NoLeaderError
 
 CLUSTER_TOKEN = "cluster-contract-internal-token"
 
@@ -145,101 +141,8 @@ class FakeClusterState:
         return copy.deepcopy(self.sync_data)
 
 
-class FakeRayError(Exception):
-    """Ray call failure raised by the fake object store."""
-
-
-class _RemoteCall:
-    """Deferred actor method call returned by ``.remote``."""
-
-    def __init__(self, node_id, method, args):
-        """Store the target replica, method and positional arguments."""
-        self.node_id = node_id
-        self.method = method
-        self.args = args
-
-
-class _RemoteMethod:
-    """Actor method handle exposing a ``remote`` callable."""
-
-    def __init__(self, actor, method):
-        """Bind the method name to its actor."""
-        self.actor = actor
-        self.method = method
-
-    def remote(self, *args):
-        """Return a deferred call for ``FakeRay.get``."""
-        return _RemoteCall(self.actor.node_id, self.method, args)
-
-
-class FakeActor:
-    """Actor handle exposing the replica methods used by RaftCluster."""
-
-    def __init__(self, node_id):
-        """Create remote method handles for one replica."""
-        self.node_id = node_id
-        for method in (
-            "status",
-            "propose",
-            "state_snapshot",
-            "accounts_snapshot",
-            "sync",
-        ):
-            setattr(self, method, _RemoteMethod(self, method))
-
-
-class FakeRay:
-    """Small synchronous Ray stand-in for cluster contract tests."""
-
-    def __init__(self, backend):
-        """Bind the fake Ray runtime to its contract backend."""
-        self.backend = backend
-        self.exceptions = SimpleNamespace(RayError=FakeRayError)
-
-    def get_actor(self, name, namespace=None):
-        """Resolve a named actor or raise when its replica is gone."""
-        del namespace
-        if not name.startswith(DEFAULT_ACTOR_PREFIX):
-            raise ValueError(f"unknown actor {name}")
-        node_id = name[len(DEFAULT_ACTOR_PREFIX) :]
-        if node_id not in self.backend.state.nodes:
-            raise ValueError(f"actor {name} is gone")
-        return FakeActor(node_id)
-
-    def get(self, ref, timeout=None):
-        """Resolve one fake actor call or pass through a plain value."""
-        del timeout
-        if isinstance(ref, _RemoteCall):
-            return self.backend.resolve_call(ref)
-        return ref
-
-    def put(self, value):
-        """Record an object-store put and return the value unchanged."""
-        self.backend.put_calls += 1
-        return value
-
-    def wait(self, pending, num_returns=1, timeout=None):
-        """Report the first pending item as ready."""
-        del timeout
-        self.backend.wait_calls += 1
-        return pending[:num_returns], pending[num_returns:]
-
-
-class FakeQueryTask:
-    """Synchronous stand-in for the Ray calendar query task."""
-
-    def __init__(self, backend):
-        """Bind the task to its contract backend."""
-        self.backend = backend
-
-    def remote(self, snapshot, method, args):
-        """Run the pure query immediately and return its result."""
-        self.backend.query_calls += 1
-        return ray_cluster_module._run_calendar_query(snapshot, method, args)
-
-
 class ContractBackend:
-    """Common interface exposed by the two backend-specific harnesses."""
+    """Common interface exposed by the backend-specific harness."""
 
     expected_middleware = ""
 
@@ -278,63 +181,6 @@ class ContractBackend:
 
     def close(self):
         """Release backend-specific resources."""
-
-
-class RayContractBackend(ContractBackend):
-    """Contract backend backed by the real RaftCluster over fake Ray."""
-
-    expected_middleware = "ray"
-
-    def __init__(self, state, monkeypatch):
-        """Install the fake Ray module and query task for one test."""
-        super().__init__(state)
-        self.fake_ray = FakeRay(self)
-        self.put_calls = 0
-        self.wait_calls = 0
-        self.query_calls = 0
-        self._monkeypatch = monkeypatch
-        monkeypatch.setattr(ray_cluster_module, "ray", self.fake_ray)
-        monkeypatch.setattr(
-            ray_cluster_module, "calendar_query_task", FakeQueryTask(self)
-        )
-        monkeypatch.setattr(
-            ray_cluster_module, "_RAY_ERRORS", (FakeRayError,)
-        )
-
-    def make_cluster(self):
-        """Return a RaftCluster targeting the fake named actors."""
-        return RaftCluster(list(self.state.nodes))
-
-    def resolve_call(self, call):
-        """Execute one deferred actor call against the shared state."""
-        if call.method == "status":
-            try:
-                return self.state.status(call.node_id)
-            except KeyError as exc:
-                raise FakeRayError("replica is down") from exc
-        if call.method == "propose":
-            command = call.args[0]
-            self.propose_calls.append((call.node_id, copy.deepcopy(command)))
-            mode = self.state.propose_modes.get(call.node_id)
-            if mode == "not_leader":
-                raise NotLeaderError(None)
-            if isinstance(mode, tuple) and mode[0] == "commit_then_die":
-                self.state.commit(command)
-                self.state.promote_after_death(
-                    call.node_id, mode[1], mode[2]
-                )
-                raise FakeRayError("leader died before responding")
-            return self.state.commit(command)
-        if call.method == "state_snapshot":
-            try:
-                return self.state.read_state(call.node_id, *call.args)
-            except RuntimeError as exc:
-                raise FakeRayError(str(exc)) from exc
-        if call.method == "accounts_snapshot":
-            return self.state.read_accounts(call.node_id)
-        if call.method == "sync":
-            return self.state.read_sync(call.node_id, *call.args)
-        raise AssertionError(f"unexpected Ray actor method {call.method}")
 
 
 class ReusableThreadingHTTPServer(ThreadingHTTPServer):
@@ -520,14 +366,11 @@ class NativeContractBackend(ContractBackend):
             thread.join(timeout=2.0)
 
 
-@pytest.fixture(params=["ray", "native"])
-def backend(request, monkeypatch):
-    """Run the same contract tests against both cluster backends."""
+@pytest.fixture
+def backend():
+    """Run the contract tests against the native cluster backend."""
     state = FakeClusterState()
-    if request.param == "ray":
-        harness = RayContractBackend(state, monkeypatch)
-    else:
-        harness = NativeContractBackend(state)
+    harness = NativeContractBackend(state)
     try:
         yield harness
     finally:

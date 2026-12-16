@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -111,6 +112,28 @@ def _joined_options(command: list, option: str) -> list:
         if arg == option and index + 1 < len(command):
             values.append(command[index + 1])
     return values
+
+
+def test_ray_runtime_artifacts_and_dependency_are_removed():
+    """Verify Ray deployment files and dependency are deleted."""
+    for name in (
+        "Dockerfile",
+        "Dockerfile.api",
+        "Dockerfile.worker",
+        "ray-head.sh",
+        "ray-worker.sh",
+        "up.sh",
+    ):
+        assert not (DEPLOY / name).exists(), name
+    pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert "ray[client]" not in pyproject
+    assert not re.search(r'^\s*["\']ray', pyproject, re.M)
+    start = (REPO_ROOT / "start.ps1").read_text(encoding="utf-8")
+    assert "deploy/up-native.sh" in start
+    assert "deploy/up.sh" not in start
+    assert "sdcal-ray" not in start
+    assert 'sdcal-native:local' in start
+    assert '"-replica", "-api"' in start
 
 
 def test_native_dockerfiles_exclude_ray_and_define_native_healthchecks():
@@ -241,8 +264,8 @@ def test_up_native_validates_required_settings(
     )
 
 
-def test_stop_removes_native_replicas_and_keeps_ray_cleanup(fake_bin):
-    """Verify stop.sh also removes the native replica containers."""
+def test_stop_removes_native_replicas_and_apis(fake_bin):
+    """Verify stop.sh removes native containers without legacy cleanup."""
     bin_dir, docker_log, _ = fake_bin
     result = _run_script(DEPLOY / "stop.sh", bin_dir)
 
@@ -255,10 +278,9 @@ def test_stop_removes_native_replicas_and_keeps_ray_cleanup(fake_bin):
     }
     for index in range(1, 6):
         assert f"id-sdcal-replica-{index}" in removed
-        assert f"id-ray-worker-{index}" in removed
     for index in range(1, 4):
         assert f"id-sdcal-api-{index}" in removed
-    assert "id-ray-head" in removed
+    assert not any("ray" in name for name in removed)
 
 
 def test_down_removes_native_replicas_and_volumes(fake_bin):
@@ -290,12 +312,12 @@ def test_down_removes_native_replicas_and_volumes(fake_bin):
         command[:2] == ["network", "rm"] and "sdcal" in command
         for command in commands
     ), flat
+    assert not any("ray-" in line or "sdcal-gcs-data" in line for line in flat)
 
 
 def _load_verify_module(monkeypatch, runtime=None):
     """Load deploy/verify_cluster.py in isolation with a chosen runtime env."""
     monkeypatch.setenv("SDCAL_NETWORK", "sdcal")
-    monkeypatch.setenv("SDCAL_WORKERS", "5")
     monkeypatch.setenv("SDCAL_APIS", "3")
     monkeypatch.setenv("SDCAL_REPLICAS", "5")
     if runtime is None:
@@ -345,14 +367,9 @@ def _native_status():
     }
 
 
-def test_verify_cluster_detects_and_verifies_the_native_topology(monkeypatch):
+def test_verify_cluster_verifies_the_native_topology(monkeypatch):
     """Verify plain verify_cluster.py accepts a running native deployment."""
     module = _load_verify_module(monkeypatch)
-    monkeypatch.setattr(
-        module,
-        "container_exists",
-        lambda name: name == "sdcal-replica-1",
-    )
     containers = {}
     for index in range(1, 6):
         containers[f"sdcal-replica-{index}"] = _native_container(
@@ -373,7 +390,7 @@ def test_verify_cluster_detects_and_verifies_the_native_topology(monkeypatch):
     docker_calls = []
 
     def fake_docker(*args):
-        """Return inspect JSON and fail if the Ray CLI is invoked."""
+        """Return inspect JSON and reject unexpected Docker commands."""
         docker_calls.append(args)
         if args[0] == "inspect":
             names = args[1:]
@@ -424,7 +441,6 @@ def test_verify_cluster_rejects_published_replica_ports(monkeypatch):
             f"sdcal-api-{index}", env=env
         )
 
-    monkeypatch.setattr(module, "container_exists", lambda name: True)
     monkeypatch.setattr(
         module,
         "docker",
@@ -444,69 +460,12 @@ def test_verify_cluster_rejects_published_replica_ports(monkeypatch):
     assert "8090" in str(excinfo.value)
 
 
-def test_verify_cluster_still_verifies_the_ray_topology(monkeypatch):
-    """Verify the Ray deployment remains verifiable until it is removed."""
+def test_verify_cluster_rejects_the_removed_ray_runtime(monkeypatch):
+    """Verify the removed Ray runtime cannot be selected for verification."""
     module = _load_verify_module(monkeypatch, runtime="ray")
-    names = [
-        "ray-head",
-        *[f"ray-worker-{index}" for index in range(1, 6)],
-        *[f"sdcal-api-{index}" for index in range(1, 4)],
-    ]
-    containers = {}
-    containers["ray-head"] = _native_container("ray-head")
-    for index in range(1, 6):
-        containers[f"ray-worker-{index}"] = _native_container(
-            f"ray-worker-{index}"
-        )
-    env = ["SDCAL_API_TOKENS=" + json.dumps({"alice": "a" * 40})]
-    for index in range(1, 4):
-        containers[f"sdcal-api-{index}"] = _native_container(
-            f"sdcal-api-{index}", env=env
-        )
 
-    ray_status = "\n".join(
-        ["sdcal-node-head", *[f"sdcal-node-{i}" for i in range(1, 6)]]
-    )
+    assert not hasattr(module, "verify_ray")
+    with pytest.raises(SystemExit) as excinfo:
+        module.detect_runtime()
 
-    def fake_docker(*args):
-        """Return inspect JSON or the Ray resource listing."""
-        if args[0] == "inspect":
-            return json.dumps([containers[name] for name in args[1:]])
-        if args[:2] == ("exec", "-e"):
-            return ray_status
-        raise AssertionError(f"unexpected docker call: {args}")
-
-    def fake_api(port, path, token=None):
-        """Return healthy Ray readiness and status responses."""
-        if path == "/ready":
-            return {"status": "ready"}
-        replicas = {
-            f"n{index}": {
-                "role": "leader" if index == 0 else "follower",
-                "term": 1,
-                "leader_id": "n0",
-                "last_applied": 3,
-                "ray_node_id": f"node-{index}",
-                "placement_key": f"resource:sdcal-node-{index + 1}",
-            }
-            for index in range(5)
-        }
-        return {
-            "service": "sdcal-calendario",
-            "middleware": "ray",
-            "leader_id": "n0",
-            "replicas": replicas,
-            "expected_replicas": 5,
-            "alive_replicas": 5,
-            "quorum_size": 3,
-            "quorum_available": True,
-            "applied_index": 3,
-        }
-
-    monkeypatch.setattr(module, "container_exists", lambda name: True)
-    monkeypatch.setattr(module, "docker", fake_docker)
-    monkeypatch.setattr(module, "api_request", fake_api)
-
-    module.main()
-
-    assert names
+    assert "SDCAL_RUNTIME" in str(excinfo.value)

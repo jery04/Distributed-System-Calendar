@@ -9,7 +9,7 @@ from server.ray_app.raft_cluster import NoLeaderError
 
 
 class FakeCluster:
-    """Stand-in for :class:`RaftCluster` without needing Ray."""
+    """Stand-in for a cluster facade used by the API tests."""
 
     def __init__(self, result=None, error=None):
         """Initialize the instance and its required state."""
@@ -43,7 +43,7 @@ class FakeCluster:
         """Return the current service or replica status."""
         return {
             "service": "sd-calendario",
-            "middleware": "ray",
+            "middleware": "native",
             "leader_id": "n0",
             "replicas": {"n0": {"role": "leader", "term": 3}},
             "alive_replicas": 1,
@@ -333,21 +333,6 @@ def test_calendar_query_timeouts_return_503(client, path):
     assert response.json()["detail"]["reason"] == "query_timeout"
 
 
-def test_ray_get_timeout_returns_503(client):
-    """Verify that ray get timeout returns 503."""
-    if api.ray is None:
-        pytest.skip("Ray is unavailable")
-    timeout_type = getattr(api.ray.exceptions, "GetTimeoutError", None)
-    if not isinstance(timeout_type, type):
-        pytest.skip("Ray GetTimeoutError is unavailable")
-    api.set_cluster(FakeCluster(error=timeout_type("query timed out")))
-
-    response = client.get("/v1/availability?users=alice", headers=headers())
-
-    assert response.status_code == 503
-    assert response.json()["detail"]["reason"] == "query_timeout"
-
-
 @pytest.mark.parametrize(
     "path",
     [
@@ -373,65 +358,6 @@ def test_sync_rejects_limits_over_one_thousand(client):
 
     assert response.status_code == 422
     assert response.json()["detail"]["reason"] == "invalid_sync_limit"
-
-
-def test_cluster_status_exposes_leader_applied_index():
-    """Verify that cluster status exposes leader applied index."""
-    from server.ray_app.raft_cluster import RaftCluster
-
-    cluster = RaftCluster(["n0", "n1"])
-    statuses = {
-        "n0": {"role": "leader", "last_applied": 12},
-        "n1": {"role": "follower", "last_applied": 11},
-    }
-    cluster.statuses = lambda: statuses
-    cluster.leader = lambda known: "n0"
-
-    assert cluster.status()["applied_index"] == 12
-
-
-def test_cluster_sync_reads_one_page_without_snapshot_copy():
-    """Verify that cluster sync reads one page without snapshot copy."""
-    from server.ray_app.raft_cluster import RaftCluster
-
-    cluster = RaftCluster(["n0"])
-    cluster.call_leader = lambda method, *args: (method, *args)
-
-    assert cluster.sync(7, 25, "alice", False) == (
-        "sync",
-        7,
-        25,
-        "alice",
-        False,
-    )
-
-
-def test_call_leader_reports_a_dead_actor_as_no_leader():
-    """Verify that call leader reports a dead actor as no leader."""
-    from server.ray_app.raft_cluster import RaftCluster
-
-    cluster = RaftCluster(["n0"])
-    cluster.leader = lambda *args: "n0"
-    cluster.actor = lambda node_id: (_ for _ in ()).throw(
-        ValueError(f"actor {node_id} is gone")
-    )
-
-    with pytest.raises(NoLeaderError):
-        cluster.call_leader("state_snapshot")
-
-
-def test_propose_reports_a_dead_actor_as_no_leader():
-    """Verify that propose reports a dead actor as no leader."""
-    from server.ray_app.raft_cluster import RaftCluster
-
-    cluster = RaftCluster(["n0"])
-    cluster.leader = lambda *args: "n0"
-    cluster.actor = lambda node_id: (_ for _ in ()).throw(
-        ValueError(f"actor {node_id} is gone")
-    )
-
-    with pytest.raises(NoLeaderError):
-        cluster.propose({"msg_id": "m1"})
 
 
 def test_private_event_details_are_hidden_from_other_users(client):

@@ -300,7 +300,7 @@ def _docker_commands(path: Path) -> list:
 
 
 def test_chaos_scripts_use_the_native_eight_container_topology():
-    """Verify both scripts target native replicas and no longer mention Ray."""
+    """Verify both scripts target native replicas and the current topology."""
     nivel2 = (DEPLOY / "caos-nivel2.sh").read_text(encoding="utf-8")
     any_two = (DEPLOY / "caos-any-two.sh").read_text(encoding="utf-8")
 

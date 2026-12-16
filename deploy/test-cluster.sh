@@ -13,5 +13,5 @@ if [ -z "$SDCAL_API_TOKENS" ]; then
   exit 1
 fi
 
-"$ROOT/deploy/up.sh"
+"$ROOT/deploy/up-native.sh"
 python3 "$ROOT/deploy/verify_cluster.py"

@@ -286,7 +286,7 @@ class NativeRaftCluster:
         end: Optional[str] = None,
         viewer: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Compute availability from one leader snapshot without Ray."""
+        """Compute availability from one leader snapshot locally."""
         snapshot = self.snapshot()
         return _run_calendar_query(
             snapshot, "availability", (users, start, end, viewer)
@@ -299,7 +299,7 @@ class NativeRaftCluster:
         end: str,
         exclude_uid: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Compute conflicts from one leader snapshot without Ray."""
+        """Compute conflicts from one leader snapshot locally."""
         snapshot = self.snapshot()
         return _run_calendar_query(
             snapshot, "conflicts", (user, start, end, exclude_uid)

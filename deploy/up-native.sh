@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Levanta el despliegue nativo: 5 réplicas Raft y 3 APIs sin estado, sin Ray.
+# Levanta el despliegue nativo: 5 réplicas Raft y 3 APIs sin estado, sin usar Ray
 #
 # Variables de entorno:
 #   SDCAL_NETWORK          nombre de la red Docker (sdcal)

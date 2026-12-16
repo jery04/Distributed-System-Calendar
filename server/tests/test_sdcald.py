@@ -1,21 +1,4 @@
 """Tests sdcald behavior and its edge cases."""
-from server.cmd.sdcald import _scan_existing_raft_db_indices
-from server.ray_app.consensus.messages import LogEntry
-from server.ray_app.consensus.storage import SQLiteStorage
-
-
-def test_scan_existing_raft_databases_prefers_the_latest_replica_state(tmp_path):
-    """Verify that scan existing raft databases prefers the latest replica state."""
-    database = tmp_path / "n0.db"
-    storage = SQLiteStorage(database)
-    try:
-        storage.save_meta(3, None, snapshot_index=4, snapshot_term=2)
-        storage.save_log([LogEntry(index=5, term=3, command={"type": "REQUEST"})])
-
-        assert _scan_existing_raft_db_indices(str(tmp_path)) == {"n0": (5, 3)}
-    finally:
-        storage.close()
-
 import json
 import sys
 
@@ -53,27 +36,22 @@ def run_main(monkeypatch, argv):
     return captured
 
 
-def fail_ray(*args, **kwargs):
-    """Fail if the native runtime touches any Ray startup path."""
-    raise AssertionError(f"native runtime called a Ray path: {args} {kwargs}")
-
-
-def test_runtime_defaults_to_ray_and_keeps_the_embedded_alias():
-    """Verify the default runtime and the --embedded alias for --no-ray."""
+def test_runtime_defaults_to_native_and_keeps_the_embedded_alias():
+    """Verify native is the default runtime and embedded aliases stay valid."""
     parser = sdcald.build_parser()
 
     default = parser.parse_args([])
-    assert default.runtime == "ray"
+    assert default.runtime == "native"
     assert default.no_ray is False
     assert parser.parse_args(["--no-ray"]).no_ray is True
     assert parser.parse_args(["--embedded"]).no_ray is True
     assert parser.parse_args(["--runtime", "native"]).runtime == "native"
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--runtime", "ray"])
 
 
-def test_native_runtime_wires_the_native_cluster_without_ray(monkeypatch):
-    """Verify --runtime=native attaches the HTTP cluster and skips Ray."""
-    monkeypatch.setattr(sdcald, "connect_ray", fail_ray)
-    monkeypatch.setattr(sdcald, "start_raft_cluster", fail_ray)
+def test_default_runtime_wires_the_native_cluster(monkeypatch):
+    """Verify the default runtime attaches the HTTP cluster."""
     peers = {
         "n0": "http://127.0.0.1:9101",
         "n1": "http://127.0.0.1:9102",
@@ -83,8 +61,6 @@ def test_native_runtime_wires_the_native_cluster_without_ray(monkeypatch):
     captured = run_main(
         monkeypatch,
         [
-            "--runtime",
-            "native",
             "--raft-peers",
             json.dumps(peers),
             "--port",
@@ -105,8 +81,6 @@ def test_native_runtime_reads_peers_from_the_environment(monkeypatch):
     monkeypatch.setenv(
         "SDCAL_RAFT_PEERS", json.dumps({"n0": "http://127.0.0.1:9101"})
     )
-    monkeypatch.setattr(sdcald, "connect_ray", fail_ray)
-    monkeypatch.setattr(sdcald, "start_raft_cluster", fail_ray)
 
     run_main(monkeypatch, ["--runtime", "native"])
 
@@ -116,9 +90,9 @@ def test_native_runtime_reads_peers_from_the_environment(monkeypatch):
 
 
 def test_native_runtime_requires_a_peer_map(monkeypatch, capsys):
-    """Verify native mode refuses to start without replica addresses."""
+    """Verify the default runtime refuses to start without replica addresses."""
     monkeypatch.delenv("SDCAL_RAFT_PEERS", raising=False)
-    monkeypatch.setattr(sys, "argv", ["sdcald", "--runtime", "native"])
+    monkeypatch.setattr(sys, "argv", ["sdcald"])
 
     with pytest.raises(SystemExit) as excinfo:
         sdcald.main()
@@ -132,7 +106,7 @@ def test_native_runtime_rejects_invalid_peers(monkeypatch, capsys):
     monkeypatch.setattr(
         sys,
         "argv",
-        ["sdcald", "--runtime", "native", "--raft-peers", "not-json"],
+        ["sdcald", "--raft-peers", "not-json"],
     )
 
     with pytest.raises(SystemExit) as excinfo:
@@ -142,40 +116,26 @@ def test_native_runtime_rejects_invalid_peers(monkeypatch, capsys):
     assert "valid JSON" in capsys.readouterr().err
 
 
-def test_native_runtime_rejects_embedded_mode(monkeypatch, capsys):
-    """Verify --no-ray/--embedded cannot be combined with native mode."""
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        ["sdcald", "--runtime", "native", "--embedded"],
-    )
-
-    with pytest.raises(SystemExit) as excinfo:
-        sdcald.main()
-
-    assert excinfo.value.code == 2
-    assert "cannot be combined" in capsys.readouterr().err
-
-
 def test_native_runtime_can_disable_the_cluster(monkeypatch):
-    """Verify --raft-replicas=0 keeps the native process on the local coordinator."""
-    monkeypatch.setattr(sdcald, "connect_ray", fail_ray)
-    monkeypatch.setattr(sdcald, "start_raft_cluster", fail_ray)
-
+    """Verify --raft-replicas=0 keeps the process on the local coordinator."""
     run_main(
         monkeypatch,
-        ["--runtime", "native", "--raft-replicas", "0"],
+        ["--raft-replicas", "0"],
     )
 
     assert api.get_cluster() is None
 
 
 def test_embedded_mode_keeps_the_local_coordinator(monkeypatch):
-    """Verify --no-ray still starts without Ray or a Raft cluster."""
-    monkeypatch.setattr(sdcald, "connect_ray", fail_ray)
-    monkeypatch.setattr(sdcald, "start_raft_cluster", fail_ray)
-
+    """Verify --no-ray still starts without a Raft cluster."""
     captured = run_main(monkeypatch, ["--no-ray", "--port", "8098"])
 
     assert api.get_cluster() is None
     assert captured["port"] == 8098
+
+
+def test_embedded_alias_works_with_explicit_native_runtime(monkeypatch):
+    """Verify --embedded keeps the local coordinator in the native runtime."""
+    run_main(monkeypatch, ["--runtime", "native", "--embedded"])
+
+    assert api.get_cluster() is None

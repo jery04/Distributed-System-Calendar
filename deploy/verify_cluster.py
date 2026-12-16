@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify container networking, Ray/native replicas, and Raft replication."""
+"""Verify container networking, native replicas, and Raft replication."""
 
 import json
 import os
@@ -9,8 +9,7 @@ from urllib.request import Request, urlopen
 
 
 NETWORK = os.environ.get("SDCAL_NETWORK", "sdcal")
-RUNTIME = os.environ.get("SDCAL_RUNTIME", "auto")
-# The API image starts five Raft replicas; extra workers only host Ray tasks.
+RUNTIME = os.environ.get("SDCAL_RUNTIME", "native")
 
 
 def fail(message: str) -> None:
@@ -30,33 +29,18 @@ def env_count(name: str, default: int) -> int:
     return value
 
 
-WORKERS = env_count("SDCAL_WORKERS", 5)
 APIS = env_count("SDCAL_APIS", 3)
 REPLICAS = env_count("SDCAL_REPLICAS", 5)
 
 
-def container_exists(name: str) -> bool:
-    """Return whether Docker knows about a container with this name."""
-    result = subprocess.run(
-        ["docker", "inspect", name],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    return result.returncode == 0
-
-
 def detect_runtime() -> str:
-    """Resolve the deployment runtime from SDCAL_RUNTIME or live containers."""
-    if RUNTIME != "auto":
-        if RUNTIME not in ("ray", "native"):
-            fail(f"SDCAL_RUNTIME debe ser auto, ray o native (recibido {RUNTIME!r})")
-        return RUNTIME
-    if container_exists("sdcal-replica-1"):
-        return "native"
-    if container_exists("ray-head"):
-        return "ray"
-    fail("no se encontró un despliegue Ray ni nativo en Docker")
+    """Reject the removed runtime and return the only supported one."""
+    if RUNTIME != "native":
+        fail(
+            "SDCAL_RUNTIME debe ser native; el runtime Ray fue eliminado "
+            f"(recibido {RUNTIME!r})"
+        )
+    return "native"
 
 
 def docker(*args: str) -> str:
@@ -208,82 +192,10 @@ def verify_native() -> None:
     print("OK: réplicas nativas y APIs están comunicándose")
 
 
-def verify_ray() -> None:
-    """Verify the Ray topology remains working until T10 removes it."""
-    names = ["ray-head"]
-    names.extend(f"ray-worker-{index}" for index in range(1, WORKERS + 1))
-    names.extend(f"sdcal-api-{index}" for index in range(1, APIS + 1))
-    by_name = _check_containers(names)
-
-    # Temporal: se elimina junto con Ray en T10.
-    # `docker exec` no hereda el entorno del entrypoint, así que el CLI de Ray
-    # necesita el mismo RAY_AUTH_MODE=disabled que los contenedores.
-    ray_status = docker(
-        "exec", "-e", "RAY_AUTH_MODE=disabled", "ray-head",
-        "ray", "status", "--address=127.0.0.1:6379",
-    )
-    for resource in ["sdcal-node-head"] + [
-        f"sdcal-node-{index}" for index in range(1, WORKERS + 1)
-    ]:
-        if resource not in ray_status:
-            fail(f"Ray no registra el recurso {resource}")
-    print(f"OK: Ray registra el head y los {WORKERS} workers")
-
-    token = _api_token(by_name["sdcal-api-1"])
-    leader_ids = set()
-    for index in range(1, APIS + 1):
-        port = 8080 + index
-        ready = api_request(port, "/ready")
-        if ready.get("status") != "ready":
-            fail(f"API en puerto {port} no está lista: {ready}")
-
-        status = api_request(port, "/v1/status", token)
-        if status.get("middleware") != "ray":
-            fail(f"API en puerto {port} no está usando Ray")
-        leader, replicas = _verify_common_status(port, status)
-
-        ray_node_ids = {
-            replica.get("ray_node_id") for replica in replicas.values()
-        }
-        placement_keys = {
-            replica.get("placement_key") for replica in replicas.values()
-        }
-        if len(ray_node_ids) != REPLICAS or None in ray_node_ids:
-            fail(
-                "Las réplicas no están comunicándose desde nodos Ray distintos "
-                f"(API {port})"
-            )
-        declared_placements = {
-            f"resource:sdcal-node-{index}" for index in range(1, WORKERS + 1)
-        }
-        if (
-            len(placement_keys) != REPLICAS
-            or None in placement_keys
-            or not placement_keys <= declared_placements
-        ):
-            fail(
-                "Las réplicas no están colocadas en workers distintos "
-                f"(API {port})"
-            )
-
-        leader_ids.add(leader)
-        print(
-            f"OK: API {port}, líder {leader}, {len(replicas)} réplicas "
-            "en nodos distintos y quórum disponible"
-        )
-
-    if len(leader_ids) != 1:
-        fail("las APIs no coinciden en el líder Raft")
-    print("OK: head, workers, réplicas Raft y APIs están comunicándose")
-
-
 def main() -> None:
-    """Run the configured cluster and API verification checks."""
-    runtime = detect_runtime()
-    if runtime == "native":
-        verify_native()
-    else:
-        verify_ray()
+    """Run the native cluster and API verification checks."""
+    detect_runtime()
+    verify_native()
 
 
 if __name__ == "__main__":

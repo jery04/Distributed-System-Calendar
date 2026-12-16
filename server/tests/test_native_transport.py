@@ -287,8 +287,8 @@ def test_transport_policy_comes_from_the_environment(monkeypatch):
     assert transport.peers == {"n1": "http://127.0.0.1:8091"}
 
 
-def test_transport_defaults_match_the_ray_values():
-    """Verify that defaults preserve the documented Ray timings."""
+def test_transport_defaults_match_the_documented_values():
+    """Verify that defaults preserve the documented timings."""
     transport = transport_from_environment({}, environ={})
 
     assert transport.timeout == DEFAULT_TIMEOUT == 0.1

@@ -1,4 +1,4 @@
-"""Ray actor wrapper for one Raft replica."""
+"""Plain Raft replica implementation shared by the native runtime."""
 
 import json
 import time
@@ -9,19 +9,11 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Protocol, Tupl
 from .consensus.clock import RealClock
 from .consensus.node import DEFAULT_SNAPSHOT_THRESHOLD, RaftNode, Role
 from .consensus.storage import SQLiteStorage
-from .raft_placement import placement_options
-from .raft_startup import create_named_actor
-from .raft_transport import DEFAULT_NAMESPACE, RayTransport, actor_name
 from .state import CalendarState
 
 DEFAULT_TRANSPORT_TIMEOUT = 0.1
 DEFAULT_ELECTION_TIMEOUT = (0.5, 1.5)
 DEFAULT_HEARTBEAT_INTERVAL = 0.05
-
-try:
-    import ray
-except ImportError:
-    ray = None
 
 
 class ReplicatedState(Protocol):
@@ -75,7 +67,7 @@ class ReplicaTransport(Protocol):
 
 
 class RaftReplica:
-    """Plain replica implementation; wrapped by ``RaftActor`` in Ray."""
+    """Plain replica implementation used by the native replica processes."""
 
     def __init__(
         self,
@@ -83,20 +75,16 @@ class RaftReplica:
         peers: Iterable[str],
         db_path: str,
         state_factory: Callable[[], ReplicatedState] = CalendarState,
-        namespace: str = DEFAULT_NAMESPACE,
-        transport_timeout: float = DEFAULT_TRANSPORT_TIMEOUT,
         election_timeout: Tuple[float, float] = DEFAULT_ELECTION_TIMEOUT,
         heartbeat_interval: float = DEFAULT_HEARTBEAT_INTERVAL,
-        placement_key: Optional[str] = None,
         transport: Optional[ReplicaTransport] = None,
         snapshot_threshold: int = DEFAULT_SNAPSHOT_THRESHOLD,
     ) -> None:
         """Initialize the instance and its required state."""
+        if transport is None:
+            raise ValueError("raft: transport is required")
         self.state = state_factory()
         self.storage = SQLiteStorage(db_path)
-        self.placement_key = placement_key
-        if transport is None:
-            transport = RayTransport(namespace=namespace, timeout=transport_timeout)
         self.transport = transport
         self.node = RaftNode(
             node_id,
@@ -248,89 +236,8 @@ class RaftReplica:
 
     def status(self) -> Dict[str, Any]:
         """Return the current service or replica status."""
-        status = self.node.status()
-        status["placement_key"] = self.placement_key
-        if ray is not None and ray.is_initialized():
-            status["ray_node_id"] = ray.get_runtime_context().get_node_id()
-        return status
+        return self.node.status()
 
     def close(self) -> None:
         """Close the resources owned by this instance."""
         self.storage.close()
-
-
-RaftActor = ray.remote(num_cpus=0)(RaftReplica) if ray is not None else None
-
-
-def start_raft_cluster(
-    node_ids: Iterable[str],
-    db_paths: Dict[str, str],
-    state_factory: Callable[[], ReplicatedState] = CalendarState,
-    namespace: str = DEFAULT_NAMESPACE,
-    membership: Optional[Iterable[str]] = None,
-    detached: bool = True,
-    get_if_exists: bool = True,
-    node_assignments: Optional[Dict[str, str]] = None,
-) -> Dict[str, Any]:
-    """Start one actor per node and return ``node_id -> actor handle``."""
-    if ray is None or RaftActor is None:
-        raise RuntimeError("raft: ray is not installed")
-    started = list(node_ids)
-    members = list(membership) if membership is not None else started
-    assignments = dict(node_assignments or {})
-    targets = [
-        assignments[node_id]
-        for node_id in started
-        if assignments.get(node_id)
-    ]
-    if len(set(targets)) != len(targets):
-        raise ValueError("raft: replica placement requires distinct Ray nodes")
-    actors: Dict[str, Any] = {}
-    for node_id in started:
-        target_node = assignments.get(node_id)
-        peers = [other for other in members if other != node_id]
-        options: Dict[str, Any] = {"get_if_exists": get_if_exists}
-        if detached:
-            options["lifetime"] = "detached"
-        if target_node:
-            options.update(placement_options(target_node))
-        actors[node_id] = create_named_actor(
-            RaftActor,
-            node_id,
-            peers,
-            db_paths[node_id],
-            state_factory,
-            namespace,
-            DEFAULT_TRANSPORT_TIMEOUT,
-            DEFAULT_ELECTION_TIMEOUT,
-            DEFAULT_HEARTBEAT_INTERVAL,
-            target_node,
-            name=actor_name(node_id),
-            namespace=namespace,
-            start_method="status",
-            wait_for_start=True,
-            **options,
-        )
-    if actors:
-        # Wait for every constructor to finish before the caller starts
-        # elections; otherwise the first RPC can race actor creation.
-        ray.get(
-            [actor.status.remote() for actor in actors.values()],
-            timeout=30.0,
-        )
-    return actors
-
-
-def stop_raft_cluster(actors: Dict[str, Any]) -> None:
-    """Close storage and kill every actor in ``actors``."""
-    if ray is None:
-        return
-    for actor in actors.values():
-        try:
-            ray.get(actor.close.remote(), timeout=2.0)
-        except Exception:
-            pass
-        try:
-            ray.kill(actor)
-        except Exception:
-            pass

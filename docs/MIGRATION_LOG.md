@@ -1444,3 +1444,130 @@ were retained.
   `verify_cluster.py` remain until Ray is removed.
 - *(For T11.)* README and `RAY_REMOVAL_HANDOFF.md` still describe the Ray
   deployment and its 36-pair chaos count.
+
+## T10 — Remove Ray runtime and dependencies
+
+### Changes
+
+- `server/cmd/sdcald.py`: `DEFAULT_RUNTIME = "native"` and the parser only
+  accepts `--runtime native`. `--no-ray`/`--embedded` and
+  `--raft-replicas 0` keep the local coordinator; the default runtime requires
+  `--raft-peers` or `SDCAL_RAFT_PEERS` and wires `NativeRaftCluster`. Removed
+  Ray connection, node waiting, strict-placement recovery, actor startup,
+  ticker/supervisor startup and `RayConnectionMonitor`.
+- `server/ray_app/api.py` and `coordinator.py`: removed optional Ray imports,
+  `CoordinatorActor`, `coordinator_actor`, `reset_coordinator`, Ray
+  `ObjectRef`/`ActorHandle` handling, and the Ray `GetTimeoutError` timeout
+  tuple (kept `TimeoutError`). Local status is always `middleware: "local"`;
+  routes and 503/422/403/401 behavior are unchanged.
+- `server/ray_app/raft_actor.py`: kept `RaftReplica`, `ReplicatedState`,
+  `ReplicaTransport` and the default timing constants. An explicit transport
+  is now required (no `RayTransport` default); `ray_node_id` and
+  `placement_key` are no longer added to replica status. Removed the Ray
+  actor wrapper and cluster start/stop helpers.
+- `server/ray_app/raft_cluster.py`: removed `RaftCluster`, Ray error mapping
+  and the Ray query task; kept `NoLeaderError` and `_run_calendar_query` for
+  `server/native/cluster.py` and the tests.
+- Deleted Ray-only modules: `raft_transport.py`, `raft_supervisor.py`,
+  `raft_ticker.py`, `raft_placement.py`, `raft_startup.py`,
+  `ray_monitor.py`, and removed their exports from `server/ray_app/__init__.py`.
+- Deleted Ray deployment artifacts: `deploy/Dockerfile`,
+  `deploy/Dockerfile.api`, `deploy/Dockerfile.worker`, `deploy/ray-head.sh`,
+  `deploy/ray-worker.sh`, `deploy/up.sh`. Updated `stop.sh` and `down.sh` to
+  manage only native replicas/APIs and native data volumes; `verify_cluster.py`
+  verifies only the native topology and rejects non-native `SDCAL_RUNTIME`;
+  `test-cluster.sh` and `demo.sh` call `deploy/up-native.sh`; `start.ps1`
+  targets `sdcal-native:local-replica`/`-api` (or `SDCAL_NATIVE_IMAGE`) and
+  calls `deploy/up-native.sh`.
+- `pyproject.toml`: removed the `ray[client]==2.61.0` dependency.
+
+### Tests: TDD and removed/changed tests
+
+Test-first targeted files initially failed against the Ray-default code
+(`test_sdcald.py` first failure, then the old default blocked on Ray connect).
+After implementation the targeted group
+(`test_ray_removed.py`, `test_sdcald.py`, `test_raft_actor.py`, `test_api.py`,
+`test_api_raft.py`, `test_native_cluster.py`, `test_deploy_native.py`) was
+**83 passed, 0 failed, 0 skipped** in 4.01 s in the no-Ray environment.
+
+Changes and removals, per the working rule:
+
+- Deleted Ray-only test modules: `test_ray_cluster.py`,
+  `test_ray_monitor.py`, `test_ray_placement.py`, `test_ray_raft.py`,
+  `test_ray_supervisor.py`, `test_ray_ticker.py`, `test_raft_placement.py`,
+  `test_raft_startup.py` — they imported and tested modules deleted in T10.
+- `test_cluster_contract.py`: removed the fake Ray runtime/query task and
+  `RayContractBackend`; all contract scenarios still run against the real
+  `NativeRaftCluster` HTTP backend.
+- `test_api_raft.py`: removed `test_ray_get_timeout_returns_503` (Ray-specific
+  `GetTimeoutError`; the generic `TimeoutError` 503 test remains) and the
+  `RaftCluster` implementation tests for the deleted Ray cluster class; API
+  cluster route/error coverage remains with `FakeCluster`.
+- `test_sdcald.py`: removed `_scan_existing_raft_db_indices` (helper existed
+  only for Ray strict placement) and Ray patching; now asserts native default,
+  native cluster wiring, `--no-ray`/`--embedded` local mode and rejected
+  `--runtime ray`.
+- `test_raft_actor.py`: replaced the Ray-transport default assertion with
+  `test_replica_requires_an_explicit_transport`.
+- `test_native_cluster.py`: removed Ray stand-in monkeypatches; API route test
+  now asserts `api` has no `ray` attribute.
+- `test_deploy_native.py`: updated stop/down expectations to native-only,
+  added deletion checks for Ray artifacts/dependency/start.ps1 and a rejection
+  test for `SDCAL_RUNTIME=ray`.
+- Added `test_ray_removed.py`: deleted modules/tests are absent, removed
+  symbols are not exported, and `server`/`deploy`/`pyproject.toml` contain no
+  Ray imports or `ray.` code references.
+
+### Verification
+
+- Ray uninstalled check in `/tmp/opencode/sdcal-noray-venv/bin/python`:
+  `import ray` raises `ModuleNotFoundError: No module named 'ray'`.
+- Full suite in the no-Ray environment:
+  `/tmp/opencode/sdcal-noray-venv/bin/python -m pytest -o addopts="" -q -p no:warnings`
+  — **385 passed, 0 failed, 0 skipped** in 246.17 s.
+- Acceptance grep (`grep -ri "import ray\|from ray\|ray\." server deploy
+  pyproject.toml`, after removing stale untracked `__pycache__` directories):
+  no matches. `git diff --check` clean.
+
+### Real Docker acceptance (T8/T9 re-run)
+
+Rebuilt both native images from the T10 tree (`SDCAL_SKIP_BUILD=0
+./deploy/up-native.sh`; API and replica images report
+`importlib.util.find_spec("ray") is None`).
+
+- `caos-nivel2.sh` — **exit 0**: 3/5 quorum write, command A preserved,
+  replicas recovered (`last_applied` minimum 47), APIs recovered and retry
+  through API 8082 returned `deduplicated: true`.
+- `caos-any-two.sh` — **exit 0**, all **28/28** pairs recovered readiness,
+  expected replica count, one leader, replicated write and authorized sync
+  snapshot. The first attempt on the preserved volumes failed at pair 1 with
+  HTTP 409 because the fixed test date windows already contained events from
+  T9. The original volumes were backed up, emptied for the acceptance run,
+  and restored afterwards.
+- `python3 deploy/verify_cluster.py` after the 28 pairs — **exit 0**: 8
+  containers active, 5 internal replica ports, all 3 APIs report native
+  runtime with leader/quorum, and native replicas/APIs are communicating.
+  A separate earlier call immediately after an idle period hit a transient
+  `/ready` 503 on its first request (existing pooled keep-alive staleness,
+  unchanged by T10); the repeat and the post-chaos run passed.
+- All containers were stopped with `deploy/stop.sh`; the original data
+  volumes were restored and retained. `deploy/down.sh` was not run.
+
+### Acceptance column
+
+- Acceptance grep finds nothing relevant: passed.
+- Full `pytest` passes with 0 skipped due to missing Ray and Ray uninstalled:
+  passed (385 passed, 0 failed, 0 skipped).
+- T8/T9 checks pass again: passed (native rebuild, verify, level-2 chaos,
+  28/28 pairs).
+
+### Document check
+
+- No contradiction in `RAY_REMOVAL_HANDOFF.md` T10 row found. T11 still owns
+  updating README, the handoff and `deploy/manual-deployment.md`, which still
+  reference the removed Ray deployment/`up.sh`.
+
+### Commits
+
+- `chore: remove ray runtime and dependencies` — runtime/API/deploy/pyproject
+  cleanup, test updates removals, `test_ray_removed.py` and this section.

@@ -35,13 +35,13 @@ if ($Rebuild) {
     Write-Host "Se construiran las imagenes desde el codigo actual (con cache de Docker)."
 }
 elseif ([string]::IsNullOrWhiteSpace($env:SDCAL_SKIP_BUILD)) {
-    $imagePrefix = $env:SDCAL_IMAGE
+    $imagePrefix = $env:SDCAL_NATIVE_IMAGE
     if ([string]::IsNullOrWhiteSpace($imagePrefix)) {
-        $imagePrefix = "sdcal-ray:local"
+        $imagePrefix = "sdcal-native:local"
     }
 
     $imagesExist = $true
-    foreach ($suffix in @("-head", "-worker", "-api")) {
+    foreach ($suffix in @("-replica", "-api")) {
         & docker image inspect "$imagePrefix$suffix" *> $null
         if ($LASTEXITCODE -ne 0) {
             $imagesExist = $false
@@ -58,9 +58,9 @@ elseif ([string]::IsNullOrWhiteSpace($env:SDCAL_SKIP_BUILD)) {
 
 $previousAuthSecret = $env:SDCAL_AUTH_SECRET
 $previousWslEnv = $env:WSLENV
-$forwardedVariables = @("SDCAL_AUTH_SECRET", "SDCAL_SKIP_BUILD", "SDCAL_IMAGE")
+$forwardedVariables = @("SDCAL_AUTH_SECRET", "SDCAL_SKIP_BUILD", "SDCAL_NATIVE_IMAGE")
 $wslEnvEntries = @($previousWslEnv -split ":" | Where-Object {
-    $_ -and $_ -notmatch '^(SDCAL_AUTH_SECRET|SDCAL_SKIP_BUILD|SDCAL_IMAGE)(?:/.*)?$'
+    $_ -and $_ -notmatch '^(SDCAL_AUTH_SECRET|SDCAL_SKIP_BUILD|SDCAL_NATIVE_IMAGE)(?:/.*)?$'
 })
 $wslEnvEntries += $forwardedVariables | ForEach-Object { "$_/u" }
 $env:SDCAL_AUTH_SECRET = $secret
@@ -68,7 +68,7 @@ $env:WSLENV = $wslEnvEntries -join ":"
 try {
     Push-Location $PSScriptRoot
     try {
-        & bash deploy/up.sh
+        & bash deploy/up-native.sh
         if ($LASTEXITCODE -ne 0) {
             throw "El despliegue no pudo iniciarse (exit code $LASTEXITCODE)."
         }

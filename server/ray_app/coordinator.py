@@ -1,16 +1,12 @@
-"""Adapts calendar state-machine operations for local use and Ray actor execution."""
+"""Adapts calendar state-machine operations for local use."""
+
 from typing import Any, Dict, List, Optional
 
 from .fsm import CalendarFSM
 
-try:
-    import ray
-except ImportError:
-    ray = None
-
 
 class CoordinatorState:
-    """Plain implementation used both locally and from the Ray actor."""
+    """Plain implementation used by the local coordinator."""
 
     def __init__(self) -> None:
         """Initialize the instance and its required state."""
@@ -77,9 +73,7 @@ class CoordinatorState:
         snapshot = self.fsm.read_snapshot()
         return {
             "service": "sd-calendario",
-            "middleware": (
-                "ray" if ray is not None and ray.is_initialized() else "local"
-            ),
+            "middleware": "local",
             "coordinator_alive": True,
             "applied_index": snapshot["applied_index"],
             "event_count": len(snapshot["events"]),
@@ -87,6 +81,3 @@ class CoordinatorState:
 
 
 Coordinator = CoordinatorState
-CoordinatorActor = (
-    ray.remote(num_cpus=0)(CoordinatorState) if ray is not None else None
-)
