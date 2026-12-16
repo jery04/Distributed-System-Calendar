@@ -968,3 +968,84 @@ def test_native_cluster_facade_continues_after_a_replica_restart(tmp_path):
             assert request_command(2)["uid"] in snapshot["events"]
         finally:
             client.close()
+
+
+@pytest.mark.integration
+def test_sdcald_native_runtime_serves_api_against_real_replicas(
+    tmp_path, monkeypatch
+):
+    """Verify --runtime=native serves API routes against five real replicas."""
+    from fastapi.testclient import TestClient
+
+    from server.cmd import sdcald
+    from server.ray_app import api
+
+    monkeypatch.setenv(
+        "SDCAL_AUTH_SECRET",
+        "test-signing-secret-that-is-at-least-32-bytes",
+    )
+    token = "a" * 40
+    monkeypatch.setenv("SDCAL_API_TOKENS", json.dumps({"alice": token}))
+    headers = {"Authorization": f"Bearer {token}"}
+    outcome = {}
+
+    with NativeCluster(tmp_path / "cluster-api") as cluster:
+        monkeypatch.setenv("SDCAL_INTERNAL_TOKEN", cluster.internal_token)
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "sdcald",
+                "--runtime",
+                "native",
+                "--raft-peers",
+                json.dumps(cluster.peers),
+                "--port",
+                "8091",
+            ],
+        )
+
+        def fake_run(app, *, host, port):
+            """Serve the API with a TestClient for the lifetime of main()."""
+            del host, port
+            with TestClient(app) as client:
+                cluster.wait_for(
+                    lambda: client.get("/ready").status_code == 200,
+                    timeout=20.0,
+                    description="native API readiness",
+                )
+                status = client.get("/v1/status", headers=headers)
+                outcome["status"] = (status.status_code, status.json())
+                response = client.post(
+                    "/v1/commands",
+                    json=request_command(1),
+                    headers=headers,
+                )
+                outcome["command"] = (
+                    response.status_code,
+                    response.json(),
+                )
+                event_uid = request_command(1)["uid"]
+                cluster.wait_for(
+                    lambda: event_uid
+                    in client.get(
+                        "/v1/kv/*", headers=headers
+                    ).json()["events"],
+                    timeout=20.0,
+                    description="event visible through the API",
+                )
+                sync = client.get("/v1/sync", headers=headers)
+                outcome["sync"] = sync.status_code
+
+        monkeypatch.setattr(sdcald.uvicorn, "run", fake_run)
+        api.set_cluster(None)
+        try:
+            sdcald.main()
+        finally:
+            api.set_cluster(None)
+
+    assert outcome["status"][0] == 200
+    assert outcome["status"][1]["middleware"] == "native"
+    assert outcome["status"][1]["leader_id"]
+    assert outcome["command"][0] == 200, outcome["command"]
+    assert outcome["sync"] == 200

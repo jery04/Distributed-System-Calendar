@@ -1153,3 +1153,84 @@ ms; healthy-follower gap max 271.60 ms → 127.7 ms).
   is not wired into the API entrypoint yet.
 - *(For T8.)* Replica containers do not receive `SDCAL_INTERNAL_TOKEN` from
   the deployment scripts yet; the multi-process harness does.
+
+## T7 — Runtime switch
+
+Date: 2026-12-16
+Branch: `main`, after T6 (`f03ec61`)
+
+### Changes
+
+- `server/cmd/sdcald.py`:
+  - Added `--runtime {ray,native}` with default `ray`. Ray remains the
+    default until T10.
+  - Kept `--no-ray` as the single-node/dev mode (no Ray, no Raft cluster,
+    local coordinator) and added `--embedded` as its alias.
+  - Added `--raft-peers` (JSON object mapping replica IDs to base URLs) and
+    the `SDCAL_RAFT_PEERS` fallback for `--runtime=native`. A missing or
+    invalid peer map is a CLI error (exit status 2). `--raft-replicas 0`
+    disables the cluster in native mode as it does in Ray mode.
+  - Native mode attaches a `NativeRaftCluster` and never calls
+    `connect_ray`, never creates Ray actors/tickers/supervisors and closes
+    the facade when the API stops. `--runtime=native` combined with
+    `--no-ray`/`--embedded` is rejected as contradictory.
+  - Split `build_parser()` and `native_cluster_from_args()` out of `main()`
+    so the runtime switch is covered without starting uvicorn.
+- `api.py`: its Ray imports were already optional (`try: import ray`), and
+  the cluster routes return the facade result directly instead of passing
+  through `resolve()`/`ObjectRef`. Added a characterization test that drives
+  every route with a native cluster while `api.ray` is replaced by a stub
+  that raises on any attribute access.
+- The native API does not require `SDCAL_INTERNAL_TOKEN` at startup; the
+  replicas decide the policy (token or explicit dev mode) and
+  `NativeRaftCluster` reads the same variable from the environment.
+
+### Test-first sequence
+
+Before the implementation, the new tests in `test_sdcald.py` failed with
+`AttributeError: module 'server.cmd.sdcald' has no attribute 'build_parser'`
+and `unrecognized arguments: --runtime native` (7 failed, 2 passed). After
+the implementation the same file is **9 passed, 0 failed, 0 skipped**.
+
+### Results
+
+- `test_api.py`, `test_api_raft.py`, `test_sdcald.py` and
+  `test_native_cluster.py` with Ray: **68 passed, 0 failed, 0 skipped**.
+- The same four files without Ray: **67 passed, 0 failed, 1 skipped**
+  (`test_ray_get_timeout_returns_503`, the existing Ray-only exception test
+  that skips when Ray is not installed).
+- New real-replica test
+  `test_native_integration.py::test_sdcald_native_runtime_serves_api_against_real_replicas`:
+  **1 passed** (2.31 s) — `sdcald --runtime=native` against five native
+  replicas serves `/ready`, `/v1/status`, `/v1/commands` and `/v1/sync`.
+- Full suite with Ray: **422 passed, 0 failed, 0 skipped** in 307.52 s
+  (401 non-integration + 21 integration; includes all 26 `test_ray_*`
+  tests). The Ray placement flake seen during T6 did not reproduce.
+- Full no-Ray integration suite: **18 passed, 0 failed, 0 skipped** in
+  220.66 s.
+
+### Acceptance
+
+- `sdcald --runtime=ray|native`: passed; `--no-ray` still works and is
+  aliased to `--embedded`.
+- `test_api.py` and `test_api_raft.py` pass in both modes: passed (Ray: 0
+  skipped; no-Ray: only the existing Ray-specific timeout test skips).
+- Full suite with Ray: passed, 0 failed, 0 skipped.
+- Routes, status fields, and 503/422/403/401 behavior unchanged: passed
+  (unchanged route code; T6/T7 tests cover the native status and 503 paths).
+- Native path never touches `ObjectRef`/Ray: passed (route test with a
+  raising Ray stub).
+
+### Commits
+
+- `feat: add --runtime switch for native raft backend` — this section, the
+  CLI runtime switch and peer configuration, the native runtime tests and
+  the real-replica API test.
+
+### Open issues
+
+- *(For T8.)* The deployment scripts still start the Ray topology; native
+  APIs need `SDCAL_RAFT_PEERS` and replicas need `SDCAL_INTERNAL_TOKEN` from
+  the native deployment path.
+- The full-suite Ray placement flake from T6 remains open and is not
+  addressed by T7.

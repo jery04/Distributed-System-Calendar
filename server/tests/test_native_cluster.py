@@ -507,3 +507,111 @@ def test_native_cluster_availability_uses_one_snapshot_without_ray(
     assert result == {"users": {"alice": "busy"}, "as_of": 4}
     assert fake_cluster.state_requests == [("n0", False)]
     cluster.close()
+
+
+class AnyTouchRay:
+    """Ray stand-in that fails on any attribute access at all."""
+
+    def __getattr__(self, name):
+        """Fail if the native API path reads any Ray attribute."""
+        raise AssertionError(f"native API must not touch ray.{name}")
+
+
+class StubNativeApiCluster:
+    """Minimal native facade used to exercise every API route."""
+
+    def status(self):
+        """Return a healthy native cluster status."""
+        return {
+            "service": "sd-calendario",
+            "middleware": "native",
+            "leader_id": "n0",
+            "replicas": {"n0": {"role": "leader", "term": 1}},
+            "expected_replicas": 1,
+            "alive_replicas": 1,
+            "quorum_size": 1,
+            "quorum_available": True,
+            "applied_index": 4,
+        }
+
+    def snapshot(self):
+        """Return the shared test snapshot."""
+        return copy.deepcopy(SNAPSHOT)
+
+    def accounts_snapshot(self):
+        """Return an empty account map."""
+        return {}
+
+    def availability(self, *args):
+        """Return a minimal availability page."""
+        return {"users": {"alice": "busy"}, "as_of": 4}
+
+    def conflicts(self, *args):
+        """Return a minimal conflict page."""
+        return {"user": "alice", "conflicts": [], "as_of": 4}
+
+    def sync(self, *args):
+        """Return a minimal synchronization page."""
+        return {"entries": [], "next": 0, "as_of": 4}
+
+    def propose(self, command):
+        """Accept one command."""
+        return {"code": 200, "applied_index": 5, "result": {"ok": True}}
+
+
+def test_api_native_cluster_routes_never_touch_ray(monkeypatch):
+    """Verify every API route works with a native cluster and no Ray access."""
+    monkeypatch.setenv(
+        "SDCAL_AUTH_SECRET", "test-signing-secret-that-is-at-least-32-bytes"
+    )
+    monkeypatch.setenv("SDCAL_API_TOKENS", json.dumps({"alice": "a" * 40}))
+    monkeypatch.setattr(api, "ray", AnyTouchRay())
+    api.set_cluster(StubNativeApiCluster())
+    headers = {"Authorization": f"Bearer {'a' * 40}"}
+    try:
+        with TestClient(api.app) as client:
+            ready = client.get("/ready")
+            status = client.get("/v1/status", headers=headers)
+            snapshot = client.get("/v1/kv/*", headers=headers)
+            availability = client.get(
+                "/v1/availability?users=alice", headers=headers
+            )
+            conflicts = client.get(
+                "/v1/conflicts?user=alice"
+                "&start=2026-11-21T09:00:00Z"
+                "&end=2026-11-21T10:00:00Z",
+                headers=headers,
+            )
+            sync = client.get("/v1/sync", headers=headers)
+            command = client.post(
+                "/v1/commands",
+                json={
+                    "deployment_id": "dep1",
+                    "group_id": "team",
+                    "msg_id": "01J00000000000000000000002",
+                    "type": "REQUEST",
+                    "uid": "alice:01J00000000000000000000001",
+                    "sender_id": "alice",
+                    "key_id": "key1",
+                    "sequence": 1,
+                    "seen_sequence": 0,
+                    "client_sent_at": "2026-11-21T00:00:00Z",
+                    "payload": {"title": "Prueba"},
+                },
+                headers=headers,
+            )
+    finally:
+        api.set_cluster(None)
+
+    assert ready.status_code == 200
+    assert ready.json()["middleware"] == "native"
+    assert status.status_code == 200
+    assert status.json()["middleware"] == "native"
+    assert snapshot.status_code == 200
+    assert "alice:event-1" in snapshot.json()["events"]
+    assert availability.status_code == 200
+    assert availability.json()["as_of"] == 4
+    assert conflicts.status_code == 200
+    assert sync.status_code == 200
+    assert command.status_code == 200
+    assert command.json()["applied_index"] == 5

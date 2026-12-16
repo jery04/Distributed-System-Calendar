@@ -304,14 +304,30 @@ def start_raft_cluster(
     set_cluster(RaftCluster(node_ids, namespace=namespace))
 
 
-def main() -> None:
-    """Parse command-line options and start the API and optional Ray cluster."""
-    ray_monitor = None
-    parser = argparse.ArgumentParser(description="SD Calendario sobre Ray")
+ENV_RAFT_PEERS = "SDCAL_RAFT_PEERS"
+DEFAULT_RUNTIME = "ray"
+RUNTIMES = ("ray", "native")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the command-line parser for the API process."""
+    parser = argparse.ArgumentParser(description="SD Calendario API server")
+    parser.add_argument(
+        "--runtime",
+        choices=RUNTIMES,
+        default=DEFAULT_RUNTIME,
+        help="Raft runtime: ray actors (default) or native HTTP replicas",
+    )
     parser.add_argument("--ray-address", default=None)
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8080)
-    parser.add_argument("--no-ray", action="store_true")
+    parser.add_argument(
+        "--no-ray",
+        "--embedded",
+        dest="no_ray",
+        action="store_true",
+        help="single-node/dev mode: no Ray and no Raft cluster",
+    )
     parser.add_argument(
         "--raft-replicas",
         type=int,
@@ -334,9 +350,62 @@ def main() -> None:
         default="auto",
         help="replica placement: strict one-per-node, auto, or off",
     )
+    parser.add_argument(
+        "--raft-peers",
+        default=None,
+        help=(
+            "JSON map of replica id to base URL for --runtime=native "
+            f"(default: {ENV_RAFT_PEERS})"
+        ),
+    )
+    return parser
+
+
+def native_cluster_from_args(args: argparse.Namespace):
+    """Build the native HTTP cluster facade from CLI arguments or the environment."""
+    from server.native.cluster import NativeRaftCluster
+    from server.native.config import parse_peers
+
+    raw = args.raft_peers
+    if raw is None:
+        raw = os.environ.get(ENV_RAFT_PEERS)
+    if raw is None or not str(raw).strip():
+        raise ValueError(
+            "raft: --raft-peers or SDCAL_RAFT_PEERS is required with "
+            "--runtime=native"
+        )
+    peers = parse_peers(str(raw))
+    if not peers:
+        raise ValueError(
+            "raft: --raft-peers or SDCAL_RAFT_PEERS must list replicas"
+        )
+    return NativeRaftCluster(peers)
+
+
+def main() -> None:
+    """Parse command-line options and start the API with Ray or native Raft."""
+    ray_monitor = None
+    native_cluster = None
+    parser = build_parser()
     args = parser.parse_args()
 
-    if not args.no_ray:
+    if args.no_ray and args.runtime == "native":
+        parser.error(
+            "--no-ray/--embedded cannot be combined with --runtime=native"
+        )
+
+    if args.runtime == "native":
+        from server.ray_app.api import set_cluster
+
+        if args.raft_replicas > 0:
+            try:
+                native_cluster = native_cluster_from_args(args)
+            except ValueError as exc:
+                parser.error(str(exc))
+            set_cluster(native_cluster)
+        else:
+            set_cluster(None)
+    elif not args.no_ray:
         connect_ray(args.ray_address)
         if args.raft_replicas > 0:
             start_raft_cluster(
@@ -377,6 +446,8 @@ def main() -> None:
     finally:
         if ray_monitor is not None:
             ray_monitor.stop()
+        if native_cluster is not None:
+            native_cluster.close()
 
 
 if __name__ == "__main__":
