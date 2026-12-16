@@ -1,0 +1,19 @@
+FROM python:3.12-slim
+
+WORKDIR /app
+COPY pkg ./pkg
+COPY server ./server
+COPY client ./client
+
+COPY deploy/wheelhouse /wheelhouse
+ARG PIP_ARGS="--timeout 60 --retries 10"
+# Native API image: no Ray dependency.
+RUN pip install --no-cache-dir $PIP_ARGS --find-links=/wheelhouse \
+      "fastapi>=0.110" "uvicorn>=0.27" "cryptography>=42" \
+  && rm -rf /wheelhouse
+
+EXPOSE 8080
+HEALTHCHECK --interval=5s --timeout=3s --start-period=10s --retries=12 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2)"
+
+CMD ["python", "-m", "server.cmd.sdcald", "--runtime=native", "--host=0.0.0.0", "--port=8080"]

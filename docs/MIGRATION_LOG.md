@@ -1234,3 +1234,103 @@ the implementation the same file is **9 passed, 0 failed, 0 skipped**.
   the native deployment path.
 - The full-suite Ray placement flake from T6 remains open and is not
   addressed by T7.
+
+
+## T8 — Native deployment
+
+Date: 2026-12-16
+Branch: `main`, after T7 (`8ee8ea6`)
+
+### Changes
+
+- `deploy/Dockerfile.replica`: native replica image on `python:3.12-slim`,
+  installing only `fastapi`, `uvicorn` and `cryptography` (no Ray and no
+  project install), with the replica healthcheck and
+  `server.cmd.sdcal_replica` as entrypoint.
+- `deploy/Dockerfile.api-native`: native API image with the same dependencies
+  (no Ray), healthcheck on `/health` and
+  `sdcald --runtime=native --host=0.0.0.0 --port=8080`.
+- `deploy/up-native.sh`: native eight-container topology:
+  - 5 `sdcal-replica-1..5` containers, one per `sdcal-data-1..5` volume,
+    `--restart unless-stopped`, healthchecks, internal port `8090` (no
+    published host ports), `SDCAL_REPLICA_DATA_DIR=/app/data/raft` so the
+    existing `n*.db` files in the T0 volumes are reused.
+  - 3 stateless `sdcal-api-1..3` containers on the same API ports
+    (`8081`-`8083`), receiving `SDCAL_RAFT_PEERS`,
+    `SDCAL_INTERNAL_TOKEN`, `SDCAL_API_TOKENS` and `SDCAL_AUTH_SECRET`.
+  - Generates `SDCAL_INTERNAL_TOKEN` when omitted, validates
+    `SDCAL_AUTH_SECRET` and a quorum-capable replica count, and polls
+    `/ready` on every API.
+- `deploy/verify_cluster.py`: supports both topologies. With
+  `SDCAL_RUNTIME=auto` (default) it detects a native deployment by
+  `sdcal-replica-1` and Ray by `ray-head`; `SDCAL_RUNTIME=ray|native`
+  forces one. Native checks verify the 8 containers, running state, network
+  membership, internal-only replica ports, `/ready`, `/v1/status`
+  `middleware: native`, leader/term agreement, 5 replicas and quorum. Ray
+  checks are preserved unchanged.
+- `deploy/stop.sh` and `deploy/down.sh`: also remove the
+  `sdcal-replica-1..5` containers (volumes still preserved by `stop.sh`).
+- `server/tests/test_deploy_native.py`: fake-Docker/fake-curl tests for the
+  Dockerfiles, native `up` topology, validation errors, stop/down cleanup and
+  native/Ray `verify_cluster.py` paths.
+
+### Test-first sequence
+
+Before the implementation, `test_deploy_native.py` failed **9 failed, 0
+passed** (missing `Dockerfile.replica`, `up-native.sh`, native cleanup and
+`verify_cluster.container_exists`). After the implementation the same file
+is **9 passed, 0 failed, 0 skipped** with Ray and also **9 passed, 0 failed,
+0 skipped** in the no-Ray environment.
+
+### Acceptance (real Docker run)
+
+- `./deploy/up-native.sh` built both native images, started 5 replicas and 3
+  APIs, and reported `despliegue nativo listo: APIs en 8081-8083`.
+  `curl /ready` on 8081, 8082 and 8083 returned `status: ready`; all 8
+  containers reported `healthy`.
+- `python3 deploy/verify_cluster.py` (auto-detected native): **exit 0**:
+  ```text
+  OK: 8 contenedores activos en la red sdcal
+  OK: los puertos de las 5 réplicas son internos
+  OK: API 8081, líder n1, 5 réplicas nativas y quórum disponible
+  OK: API 8082, líder n1, 5 réplicas nativas y quórum disponible
+  OK: API 8083, líder n1, 5 réplicas nativas y quórum disponible
+  OK: réplicas nativas y APIs están comunicándose
+  ```
+  Existing volume data was recovered (leader term 7, applied index 9).
+- Images do not contain Ray:
+  ```text
+  sdcal-native:local-replica ray= None
+  sdcal-native:local-api ray= None
+  ```
+  (`docker run --rm --entrypoint python <image> -c importlib.util.find_spec('ray')`).
+- `start.ps1` still works: executed with PowerShell 7.4.6 on Linux
+  (`pwsh -File start.ps1`) using the existing Ray images; it reused them,
+  ran `bash deploy/up.sh`, and `python3 deploy/verify_cluster.py` then
+  verified the Ray topology: **exit 0**, 9 containers, Ray head/workers,
+  and all 3 APIs healthy. All containers were stopped afterwards with
+  `deploy/stop.sh`; volumes were retained.
+- Targeted tests: `test_deploy_native.py` **9 passed, 0 failed, 0 skipped**
+  (both with and without Ray).
+- Full suite with Ray: **431 passed, 0 failed, 0 skipped** in 307.14 s.
+
+### Acceptance column
+
+- `up` reaches `/ready` on all APIs: passed (real `up-native.sh` + `curl` all
+  three APIs).
+- `verify_cluster.py` passes: passed for native and Ray topologies.
+- images do not contain Ray: passed (`find_spec('ray') is None` in both).
+- `start.ps1` still works: passed with PowerShell 7.4.6.
+
+### Commits
+
+- `feat: native docker deployment without ray head/workers` — this section,
+  native Dockerfiles, `up-native.sh`, `stop.sh`/`down.sh` native cleanup,
+  native `verify_cluster.py` support and the deployment tests.
+
+### Open issues
+
+- *(For T9.)* `caos-nivel2.sh` and `caos-any-two.sh` still target the Ray
+  nine-container topology (`ray-head`/`ray-worker-*`).
+- *(For T10.)* Ray Dockerfiles, Ray scripts and the Ray branch of
+  `verify_cluster.py` remain until T10.
