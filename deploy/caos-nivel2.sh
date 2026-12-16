@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Caos de nivel 2 sobre el despliegue de referencia.
+# Caos de nivel 2 sobre el despliegue nativo de referencia (8 contenedores).
 #
-# Caen a la vez 2 procesos de API y 2 nodos de Ray (4 réplicas en total, 3/5
-# vivos). El servicio debe seguir confirmando comandos, no debe perder los
-# comandos ya confirmados y, al volver los nodos, las réplicas deben recuperar
-# su log local y volver al quórum completo.
+# Caen a la vez 2 procesos de API y 2 réplicas Raft (3/5 réplicas vivas). El
+# servicio debe seguir confirmando comandos, no debe perder los comandos ya
+# confirmados y, al volver las réplicas, deben recuperar su log local y volver
+# al quórum completo.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-WORKERS="${SDCAL_WORKERS:-5}"
+REPLICAS="${SDCAL_REPLICAS:-5}"
 APIS="${SDCAL_APIS:-3}"
 API1="http://localhost:8081"
 
@@ -18,11 +18,11 @@ fail() { printf '\033[31mFALLO: %s\033[0m\n' "$*" >&2; exit 1; }
 if [ -z "${SDCAL_API_TOKENS:-}" ]; then
   fail "configura SDCAL_API_TOKENS antes de ejecutar la prueba"
 fi
-if ! [[ "$WORKERS" =~ ^[0-9]+$ ]] || [ "$WORKERS" -lt 5 ]; then
-  fail "la prueba nivel 2 requiere al menos 5 workers (SDCAL_WORKERS=$WORKERS)"
+if ! [[ "$REPLICAS" =~ ^[0-9]+$ ]] || [ "$REPLICAS" -ne 5 ]; then
+  fail "la prueba nivel 2 requiere exactamente 5 réplicas (SDCAL_REPLICAS=$REPLICAS)"
 fi
-if ! [[ "$APIS" =~ ^[0-9]+$ ]] || [ "$APIS" -lt 3 ]; then
-  fail "la prueba nivel 2 requiere al menos 3 APIs (SDCAL_APIS=$APIS)"
+if ! [[ "$APIS" =~ ^[0-9]+$ ]] || [ "$APIS" -ne 3 ]; then
+  fail "la prueba nivel 2 requiere exactamente 3 APIs (SDCAL_APIS=$APIS)"
 fi
 if ! ALICE_TOKEN="$(python3 - <<'PY'
 import json, os, sys
@@ -45,9 +45,8 @@ chmod 600 "$RESPONSE_FILE" "$RETRY_FILE"
 
 cleanup() {
   rm -f "$RESPONSE_FILE" "$RETRY_FILE"
-  docker start ray-head >/dev/null 2>&1 || true
-  for index in $(seq 1 "$WORKERS"); do
-    docker start "ray-worker-$index" >/dev/null 2>&1 || true
+  for index in $(seq 1 "$REPLICAS"); do
+    docker start "sdcal-replica-$index" >/dev/null 2>&1 || true
   done
   for index in $(seq 1 "$APIS"); do
     docker start "sdcal-api-$index" >/dev/null 2>&1 || true
@@ -70,10 +69,6 @@ leader_count() {
 applied_min() {
   status_json | json_eval 'min([r["last_applied"] for r in data["replicas"].values()] or [0])'
 }
-placement_keys() {
-  status_json | json_eval '",".join(sorted(r.get("placement_key") or "-" for r in data["replicas"].values()))'
-}
-
 wait_for() {
   local timeout="$1"
   shift
@@ -101,12 +96,12 @@ post_command() {
     -d "{\"deployment_id\":\"dep1\",\"group_id\":\"team\",\"msg_id\":\"$msg_id\",\"type\":\"REQUEST\",\"uid\":\"alice:$msg_id\",\"sender_id\":\"alice\",\"key_id\":\"key1\",\"sequence\":1,\"seen_sequence\":0,\"client_sent_at\":\"2026-11-22T00:00:00Z\",\"payload\":{\"title\":\"Caos nivel 2\"}}"
 }
 
-log "levantando el despliegue (5 workers, 3 APIs)"
-"$ROOT/deploy/up.sh"
+log "levantando el despliegue nativo (5 réplicas, 3 APIs)"
+"$ROOT/deploy/up-native.sh"
 
 wait_for 60 have_five_replicas || fail "el clúster no tiene 5 réplicas"
 wait_for 60 have_leader || fail "el clúster no tiene líder"
-log "estado inicial: 5 réplicas, 1 líder, placement=$(placement_keys)"
+log "estado inicial: 5 réplicas y 1 líder"
 
 MSG_A="$RUN_ID-a"
 MSG_B="$RUN_ID-b"
@@ -116,9 +111,9 @@ code="$(post_command "$MSG_A")"
 grep -q '"deduplicated": *false' "$RESPONSE_FILE" \
   || fail "el comando A no se aplicó por primera vez"
 
-log "parando 2 APIs (2 y 3) y 2 nodos (4 y 5)"
+log "parando 2 APIs (2 y 3) y 2 réplicas (4 y 5)"
 docker stop "sdcal-api-2" "sdcal-api-3" >/dev/null
-docker stop "ray-worker-4" "ray-worker-5" >/dev/null
+docker stop "sdcal-replica-4" "sdcal-replica-5" >/dev/null
 
 wait_for 90 have_three_replicas || fail "no quedan exactamente 3 réplicas"
 wait_for 90 have_leader || fail "no hay líder con 3 réplicas"
@@ -132,8 +127,8 @@ log "comprobando que el comando A no se perdió"
 found="$(curl -sS -H "$AUTH_HEADER" "$API1/v1/kv/alice:$MSG_A" | json_eval 'data["found"]')"
 [ "$found" = "True" ] || fail "el comando A desapareció del estado"
 
-log "volviendo a levantar los 2 nodos"
-docker start "ray-worker-4" "ray-worker-5" >/dev/null
+log "volviendo a levantar las 2 réplicas"
+docker start "sdcal-replica-4" "sdcal-replica-5" >/dev/null
 
 wait_for 120 have_five_replicas || fail "las réplicas no se reincorporaron"
 wait_for 120 applied_at_least_two || fail "las réplicas recuperadas no están al día"

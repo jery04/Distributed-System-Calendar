@@ -1334,3 +1334,113 @@ is **9 passed, 0 failed, 0 skipped** with Ray and also **9 passed, 0 failed,
   nine-container topology (`ray-head`/`ray-worker-*`).
 - *(For T10.)* Ray Dockerfiles, Ray scripts and the Ray branch of
   `verify_cluster.py` remain until T10.
+
+
+## T9 — Native chaos scripts
+
+Date: 2026-12-16
+Branch: `main`, after T8 (`6329c39`)
+
+### Changes
+
+- `deploy/caos-nivel2.sh` now runs against the native eight-container
+  deployment (`deploy/up-native.sh`):
+  - validates exactly 5 `SDCAL_REPLICAS` and 3 `SDCAL_APIS`;
+  - stops `sdcal-api-2`, `sdcal-api-3`, `sdcal-replica-4` and
+    `sdcal-replica-5`, leaving 3/5 replicas and the API on 8081;
+  - checks the 3/5 quorum write, the survival of the pre-fault command, the
+    recovered `last_applied` on all five replicas, and dedupe through API 8082;
+  - restores native replicas/APIs on exit instead of Ray containers.
+  - Removed the Ray-only `placement_key` reporting.
+- `deploy/caos-any-two.sh` now iterates the 8 native containers
+  (`sdcal-replica-1..5`, `sdcal-api-1..3`), so the pair count is 28 instead of
+  36. Replica failures are computed from `sdcal-replica-*`; the Ray head
+  restart check and `docker kill` special case are gone.
+- `server/tests/test_chaos_native.py` adds:
+  - static topology checks for both scripts;
+  - a fake Docker/curl simulator that executes the complete level-2 flow and
+    the complete 28-pair flow without touching the host deployment;
+  - validation tests for non-5/3 topologies.
+- `server/tests/test_ray_placement.py`: fixed a pre-existing race in
+  `test_replica_follows_its_node_when_the_node_rejoins`. It asserted
+  `last_log_index == 1`, but when the removed replica was the initial leader,
+  the new leader appends a term-2 noop at index 2 before the recreated replica
+  catches up. The assertion now waits for `last_log_index >= 1` and
+  `last_applied >= 1` while still requiring the replica on the new Ray node.
+  This keeps the recovery check without depending on the noop race. (The
+  test and the rest of the Ray suite are removed in T10.)
+
+### Test-first sequence
+
+Before changing the scripts, `test_chaos_native.py` was **7 failed, 0 passed**
+(the scripts still invoked `deploy/up.sh`, named Ray containers and used 36
+pairs). After the implementation the same file is **7 passed, 0 failed,
+0 skipped** with Ray. The deployment regression tests plus the new chaos tests
+are **16 passed, 0 failed, 0 skipped** with Ray and also **16 passed, 0 failed,
+0 skipped** in the no-Ray environment.
+
+### Real Docker acceptance
+
+Both chaos scripts ran on the real native deployment with
+`SDCAL_SKIP_BUILD=1`, the T8 native images and the existing
+`sdcal-data-1..5` volumes:
+
+1. `./deploy/caos-nivel2.sh` — **exit 0**:
+   - initial state: 5 replicas and 1 leader;
+   - stopped APIs 2/3 and replicas 4/5; exactly 3 replicas remained with one
+     leader;
+   - command B was confirmed with 3/5 replicas;
+   - command A was still present at `/v1/kv/alice:<msg>`;
+   - after restarting replicas 4/5: 5 replicas, one leader and
+     `last_applied` minimum 13;
+   - APIs 2/3 returned healthy; retrying command A through API 8082 returned
+     `deduplicated: true`.
+
+2. `./deploy/caos-any-two.sh` — **exit 0**, all **28/28** pairs:
+   ```text
+   ==> par 1/28: caída de sdcal-replica-1 y sdcal-replica-2
+   ...
+   ==> par 28/28: caída de sdcal-api-2 y sdcal-api-3
+   ==> completadas las 28 combinaciones; el despliegue queda ejecutándose
+   ```
+   Every pair recovered readiness, the expected replica count, a single
+   leader, one replicated write and the authorized sync snapshot.
+
+3. `python3 deploy/verify_cluster.py` after the 28 pairs — **exit 0**:
+   ```text
+   OK: 8 contenedores activos en la red sdcal
+   OK: los puertos de las 5 réplicas son internos
+   OK: API 8081, líder n0, 5 réplicas nativas y quórum disponible
+   OK: API 8082, líder n0, 5 réplicas nativas y quórum disponible
+   OK: API 8083, líder n0, 5 réplicas nativas y quórum disponible
+   OK: réplicas nativas y APIs están comunicándose
+   ```
+
+4. Full suite with Ray: **438 passed, 0 failed, 0 skipped** in 323.91 s.
+   The first two full runs hit the pre-existing Ray placement race above
+   (`437 passed, 1 failed`); the isolated test passed (`1 passed`) and after
+   the race fix the isolated file (`2 passed`) and the full suite passed.
+
+All containers were stopped with `deploy/stop.sh` afterwards; the data volumes
+were retained.
+
+### Acceptance column
+
+- Quorum 3/5 write test passes: passed (`caos-nivel2.sh`, real Docker).
+- Every pair of failures keeps or recovers service as expected: passed
+  (`caos-any-two.sh`, 28/28 pairs).
+- Dedupe verified after recovery: passed (`caos-nivel2.sh`, API 8082).
+- Results saved in the migration log: this section.
+
+### Commits
+
+- `test: adapt chaos scripts to native topology` — both chaos scripts,
+  `test_chaos_native.py`, the `test_ray_placement.py` recovery-race fix and
+  this section.
+
+### Open issues
+
+- *(For T10.)* Ray Dockerfiles, Ray scripts, Ray modules and the Ray branch of
+  `verify_cluster.py` remain until Ray is removed.
+- *(For T11.)* README and `RAY_REMOVAL_HANDOFF.md` still describe the Ray
+  deployment and its 36-pair chaos count.

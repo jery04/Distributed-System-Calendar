@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Verifica todos los pares de fallo del despliegue de referencia (9 contenedores).
+# Verifica todos los pares de fallo del despliegue nativo de referencia
+# (8 contenedores: 5 réplicas Raft y 3 APIs).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-WORKERS="${SDCAL_WORKERS:-5}"
+REPLICAS="${SDCAL_REPLICAS:-5}"
 APIS="${SDCAL_APIS:-3}"
 
 log() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 fail() { printf '\033[31mFALLO: %s\033[0m\n' "$*" >&2; exit 1; }
 
-[ "$WORKERS" = "5" ] || fail "la prueba requiere exactamente 5 workers"
+[ "$REPLICAS" = "5" ] || fail "la prueba requiere exactamente 5 réplicas"
 [ "$APIS" = "3" ] || fail "la prueba requiere exactamente 3 APIs"
 [ -n "${SDCAL_API_TOKENS:-}" ] || fail "configura SDCAL_API_TOKENS"
 
@@ -18,9 +19,9 @@ ALICE_TOKEN="$(python3 -c 'import json,os; value=json.loads(os.environ["SDCAL_AP
 AUTH_HEADER="Authorization: Bearer $ALICE_TOKEN"
 RUN_ID="pair-$(date +%s)-$$"
 
-CONTAINERS=(ray-head)
-for index in $(seq 1 "$WORKERS"); do
-  CONTAINERS+=("ray-worker-$index")
+CONTAINERS=()
+for index in $(seq 1 "$REPLICAS"); do
+  CONTAINERS+=("sdcal-replica-$index")
 done
 for index in $(seq 1 "$APIS"); do
   CONTAINERS+=("sdcal-api-$index")
@@ -44,9 +45,6 @@ leader_count() {
 }
 have_replicas() { [ "$(replica_count)" = "$1" ]; }
 have_single_leader() { [ "$(leader_count)" = "1" ]; }
-head_running() {
-  [ "$(docker inspect -f '{{.State.Running}}' ray-head 2>/dev/null)" = "true" ]
-}
 ready() {
   curl -fsS "$API_URL/ready" >/dev/null
 }
@@ -78,9 +76,9 @@ expected_replicas() {
   local first="$1"
   local second="$2"
   local down=0
-  [[ "$first" == ray-worker-* ]] && down=$((down + 1))
-  [[ "$second" == ray-worker-* ]] && down=$((down + 1))
-  echo $((WORKERS - down))
+  [[ "$first" == sdcal-replica-* ]] && down=$((down + 1))
+  [[ "$second" == sdcal-replica-* ]] && down=$((down + 1))
+  echo $((REPLICAS - down))
 }
 verify_event_sync() {
   local uid="$1"
@@ -116,8 +114,8 @@ write_and_check() {
   verify_event_sync "$uid"
 }
 
-log "levantando el despliegue de referencia (1 head, 5 workers, 3 APIs)"
-"$ROOT/deploy/up.sh"
+log "levantando el despliegue nativo de referencia (5 réplicas, 3 APIs)"
+"$ROOT/deploy/up-native.sh"
 
 API_URL="http://localhost:8081"
 wait_for 120 ready || fail "la API inicial no está lista"
@@ -130,22 +128,13 @@ for ((first_index = 0; first_index < ${#CONTAINERS[@]}; first_index++)); do
     first="${CONTAINERS[$first_index]}"
     second="${CONTAINERS[$second_index]}"
     pair_number=$((pair_number + 1))
-    log "par $pair_number/36: caída de $first y $second"
+    log "par $pair_number/28: caída de $first y $second"
 
     choose_api "$first" "$second" || fail "no queda una API disponible"
 
     for container in "$first" "$second"; do
-      if [ "$container" = "ray-head" ]; then
-        docker kill "$container" >/dev/null
-      else
-        docker stop "$container" >/dev/null
-      fi
+      docker stop "$container" >/dev/null
     done
-
-    if [[ "$first" == ray-head || "$second" == ray-head ]]; then
-      wait_for 120 head_running \
-        || fail "Ray head no se recuperó automáticamente"
-    fi
 
     expected="$(expected_replicas "$first" "$second")"
     wait_for 120 ready || fail "el servicio no recuperó readiness para $first + $second"
@@ -163,11 +152,11 @@ for ((first_index = 0; first_index < ${#CONTAINERS[@]}; first_index++)); do
     done
     API_URL="http://localhost:8081"
     wait_for 180 ready || fail "readiness no volvió después de recuperar $first + $second"
-    wait_for 180 have_replicas "$WORKERS" \
+    wait_for 180 have_replicas "$REPLICAS" \
       || fail "no se recuperaron las 5 réplicas después de $first + $second"
     wait_for 180 have_single_leader \
       || fail "se perdió el líder después de recuperar $first + $second"
   done
 done
 
-log "completadas las 36 combinaciones; el despliegue queda ejecutándose"
+log "completadas las 28 combinaciones; el despliegue queda ejecutándose"

@@ -244,10 +244,13 @@ def test_replica_follows_its_node_when_the_node_rejoins(
         def replica_recovered():
             """Wait until the replica is recovered after its node rejoins."""
             status = raft.statuses().get(victim)
+            # A new leader may append a noop entry at index 2 before the
+            # recreated replica catches up; the original command stays at 1.
             return (
                 status is not None
                 and status["ray_node_id"] == new_node
-                and status["last_log_index"] == 1
+                and status["last_log_index"] >= 1
+                and status["last_applied"] >= 1
             )
 
         assert wait_until(replica_recovered)
