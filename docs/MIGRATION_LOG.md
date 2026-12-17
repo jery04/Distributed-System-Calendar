@@ -1571,3 +1571,127 @@ Rebuilt both native images from the T10 tree (`SDCAL_SKIP_BUILD=0
 
 - `chore: remove ray runtime and dependencies` — runtime/API/deploy/pyproject
   cleanup, test updates removals, `test_ray_removed.py` and this section.
+
+## T11 — Document native runtime and failure model
+
+Date: 2026-12-17
+Branch: `main`, after T10 (`31c4ef1`)
+
+### Changes
+
+- `README.md`: replaced the Ray/9-container description with the native
+  8-container topology (3 stateless APIs + 5 native Raft replicas), explained
+  that there is no coordinator/head node, documented requirements without Ray,
+  native start (`deploy/up-native.sh`), `.\start.ps1`/`.\stop.ps1`,
+  verification, tests, chaos scripts and their operational caveats.
+- `deploy/manual-deployment.md`: rewrote as the operator guide for the native
+  deployment: topology, volumes/ports, failure model (including the 28 pairs,
+  quorum loss and single-host limitation), startup flow, full environment
+  variable tables for scripts/API/replica/transport, timeouts/timings,
+  verification (`verify_cluster.py`, `test-cluster.sh`), tests and markers,
+  chaos scripts, Windows wrappers, known limitations.
+- `RAY_REMOVAL_HANDOFF.md` (local planning note, listed in `.gitignore` and
+  not part of the commit): added a migration-complete banner, marked the
+  historical Ray sections as historical, and added §19 "Final native runtime"
+  with the current topology, startup/supervision/recovery, failure model,
+  environment variables, timeouts, tests, deployment/chaos commands and
+  documentation-verification notes.
+- `pyproject.toml`: metadata cleanup for the removed runtime — project name
+  `sd-calendario` (was `sd-calendario-ray`) and description "Calendario
+  distribuido con Raft nativo" (was "con Ray"). Dependencies are unchanged
+  (`fastapi`, `uvicorn`, `cryptography`; tests `pytest`, `httpx`).
+- `deploy/stop.sh`: restored the executable bit (`100755`) so the documented
+  `./deploy/stop.sh` command works without `bash`; it had been committed as
+  `100644` in T10.
+
+### Commands documented and verification
+
+The previous `/tmp/opencode` virtualenv had been cleaned by the environment;
+a fresh environment was created as in T0:
+
+```bash
+python3 -m venv --without-pip /tmp/opencode/sdcal-venv
+/tmp/opencode/sdcal-venv/bin/python /tmp/opencode/get-pip.py -q
+/tmp/opencode/sdcal-venv/bin/python -m pip install -e ".[test]"
+/tmp/opencode/sdcal-venv/bin/python -c "import importlib.util; print(importlib.util.find_spec('ray'))"
+```
+
+The editable install is now `sd-calendario 0.1.0`; `ray` is `None`
+(not installed). The system `python3` on this host has no pip/fastapi, so the
+venv interpreter was used for the pytest runs and the local API smoke test.
+
+Test commands (all exit 0, **0 skipped**):
+
+| Command | Result |
+| --- | --- |
+| `pytest server/tests/test_fsm.py -q` | **61 passed** in 0.06 s |
+| `pytest` | **385 passed**, 0 failed, 0 skipped in 245.67 s (1 warning) |
+| `pytest -m "not integration"` | **367 passed**, 18 deselected in 25.45 s |
+| `pytest -m integration` | **18 passed**, 367 deselected in 222.51 s |
+| `pytest -m "not slow"` | **378 passed**, 7 deselected in 60.03 s |
+
+Docker deployment commands (existing T10 native images reused with
+`SDCAL_SKIP_BUILD=1`, preserved `sdcal-data-1..5` volumes):
+
+1. `./deploy/up-native.sh` — **exit 0**; 5 replicas healthy, 3 APIs ready on
+   8081-8083.
+2. `curl http://localhost:8081/health` — `{"status":"ok"}`.
+   The immediately following `curl http://localhost:8081/ready` returned 503
+   once, and `python3 deploy/verify_cluster.py` then failed on API 8082 with
+   the same transient `/ready` 503 seen in T10 (existing pooled keep-alive
+   staleness, unchanged by T11).
+3. `./deploy/test-cluster.sh` (which reruns `up-native.sh` + `verify_cluster.py`)
+   — **exit 0**: 8 containers on the network, replica ports internal, all three
+   APIs report native runtime with leader `n0`, 5 replicas and quorum, and
+   replicas/APIs communicate.
+4. `./deploy/caos-nivel2.sh` — **exit 0**: 3/5 quorum write, command A
+   preserved, replicas recovered (`last_applied` minimum 55), APIs recovered
+   and dedupe retry returned `deduplicated: true`.
+5. `./deploy/stop.sh` (now executable) — **exit 0**; containers removed,
+   `sdcal-data-1..5` volumes and network preserved.
+
+Local API smoke test (documented `--no-ray` command, run on port 18081):
+
+```bash
+export SDCAL_AUTH_SECRET="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
+/tmp/opencode/sdcal-venv/bin/python -m server.cmd.sdcald --no-ray --port 18081
+curl http://localhost:18081/health   # {"status":"ok"}
+curl http://localhost:18081/ready    # {"status":"ready","mode":"local"}
+```
+
+Not executed in T11, with reasons:
+
+- `./deploy/caos-any-two.sh`: requires clean volumes because it writes events
+  into fixed date windows; the T10 acceptance already ran all **28/28** pairs
+  on the identical runtime code, and T11 changed only documentation/metadata.
+  The fixed-window repeat caveat is now documented in README, manual and
+  handoff.
+- `./deploy/down.sh` and `./deploy/demo.sh` (whose exit trap calls `down.sh`):
+  they delete `sdcal-data-1..5`; per the working rules the preserved volumes
+  were not deleted. Their behavior is covered by
+  `server/tests/test_deploy_native.py`.
+- Windows-only `.\start.ps1` / `.\stop.ps1`: no PowerShell/Windows on this Linux
+  host; covered by deployment tests and unchanged from T8/T10.
+
+### Acceptance column
+
+- Docs match the code: passed (README, `deploy/manual-deployment.md` and
+  handoff §19 checked against scripts, config defaults, timeouts and images;
+  stale `up.sh`/Ray references removed from tracked docs; metadata updated).
+- Every documented command was run once: passed for all Bash/Linux commands
+  above; Windows wrappers, `down.sh` and `demo.sh` are marked not run with
+  reasons, and `caos-any-two.sh` was verified in T10 on the same runtime code.
+
+### Open issues
+
+- Pre-existing pooled keep-alive staleness can make the first `/ready` call
+  after idle return 503; a repeat succeeds. Unchanged by T11 and not part of
+  this migration.
+- `RAY_REMOVAL_HANDOFF.md` is intentionally gitignored (local planning note),
+  so its T11 update exists on disk but is not committed.
+
+### Commits
+
+- `docs: document native runtime and failure model` — README,
+  `deploy/manual-deployment.md`, `pyproject.toml` metadata, `deploy/stop.sh`
+  executable bit and this section.

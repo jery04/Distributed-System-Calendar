@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "sd-calendario-ray"
+name = "sd-calendario"
 version = "0.1.0"
-description = "Calendario distribuido prototipo con Ray"
+description = "Calendario distribuido con Raft nativo"
 requires-python = ">=3.10"
 dependencies = [
   "fastapi>=0.110",
