@@ -177,6 +177,18 @@ def test_message_endpoint_requires_the_internal_token():
         assert accepted.status_code == 200
 
 
+def test_non_ascii_internal_token_is_rejected_without_a_server_error():
+    """Verify an invalid Unicode header gets a normal auth rejection, not 500."""
+    auth = resolve_internal_auth(environ={"SDCAL_INTERNAL_TOKEN": TOKEN})
+    assert auth.accepts("tökén") == 403
+    with make_client(auth) as client:
+        response = client.get(
+            "/accounts",
+            headers={INTERNAL_TOKEN_HEADER: "tökén".encode("latin-1")},
+        )
+    assert response.status_code == 403
+
+
 def test_public_health_and_status_do_not_require_the_token():
     """Verify probes and cluster discovery remain reachable."""
     auth = resolve_internal_auth(environ={"SDCAL_INTERNAL_TOKEN": TOKEN})

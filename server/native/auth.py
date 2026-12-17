@@ -28,7 +28,11 @@ class InternalAuth:
             return None
         if presented is None or presented == "":
             return 401
-        if self.token is None or not hmac.compare_digest(presented, self.token):
+        if self.token is None:
+            return 403
+        presented_bytes = presented.encode("utf-8", "surrogatepass")
+        expected_bytes = self.token.encode("utf-8", "surrogatepass")
+        if not hmac.compare_digest(presented_bytes, expected_bytes):
             return 403
         return None
 
