@@ -11,7 +11,11 @@ from typing import Any, Dict, Mapping, Optional
 from server.ray_app.consensus.codec import CodecError, decode, encode
 from server.ray_app.consensus.transport import TransportError
 
-from .auth import ENV_INTERNAL_TOKEN, INTERNAL_TOKEN_HEADER
+from .auth import (
+    ENV_INTERNAL_TOKEN,
+    INTERNAL_TOKEN_HEADER,
+    normalize_internal_token,
+)
 
 DEFAULT_TIMEOUT = 0.1
 DEFAULT_FAILURE_THRESHOLD = 2
@@ -53,7 +57,7 @@ class NativeTransport:
         ):
             raise ValueError("raft: transport message path must start with /")
         self.message_path = message_path
-        self.internal_token = internal_token
+        self.internal_token = normalize_internal_token(internal_token)
         self.peers: Dict[str, str] = {}
         for peer_id, address in peers.items():
             self.peers[str(peer_id)] = _peer_address(peer_id, address)
@@ -202,7 +206,7 @@ def transport_from_environment(
         timeout=timeout,
         failure_threshold=threshold,
         failure_cooldown=cooldown,
-        internal_token=env.get(ENV_INTERNAL_TOKEN),
+        internal_token=normalize_internal_token(env.get(ENV_INTERNAL_TOKEN)),
     )
 
 

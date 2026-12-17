@@ -153,7 +153,7 @@ def test_transport_sends_the_internal_token_header():
 
 def test_transport_reads_the_internal_token_from_the_environment(monkeypatch):
     """Verify replica RPCs use the same environment secret as the server."""
-    monkeypatch.setenv(ENV_INTERNAL_TOKEN, "raft-env-secret")
+    monkeypatch.setenv(ENV_INTERNAL_TOKEN, "  raft-env-secret  ")
 
     transport = transport_from_environment({})
 

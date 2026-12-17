@@ -12,7 +12,11 @@ from server.ray_app.consensus.transport import TransportError
 from server.ray_app.fsm import MAX_SYNC_LIMIT
 from server.ray_app.raft_cluster import NoLeaderError, _run_calendar_query
 
-from .auth import ENV_INTERNAL_TOKEN, INTERNAL_TOKEN_HEADER
+from .auth import (
+    ENV_INTERNAL_TOKEN,
+    INTERNAL_TOKEN_HEADER,
+    normalize_internal_token,
+)
 
 DEFAULT_CLIENT_TIMEOUT = 3.0
 ENV_CLIENT_TIMEOUT = "SDCAL_CLUSTER_CLIENT_TIMEOUT"
@@ -178,7 +182,7 @@ class NativeRaftCluster:
         token = internal_token
         if token is None:
             token = os.environ.get(ENV_INTERNAL_TOKEN)
-        self.internal_token = token.strip() if token and token.strip() else None
+        self.internal_token = normalize_internal_token(token)
         self._client = client if client is not None else PooledHttpClient()
         self._owns_client = client is None
 

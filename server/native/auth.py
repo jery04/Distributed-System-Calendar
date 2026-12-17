@@ -33,13 +33,21 @@ class InternalAuth:
         return None
 
 
+def normalize_internal_token(token: Optional[str]) -> Optional[str]:
+    """Trim a configured shared secret and treat blank values as absent."""
+    if token is None:
+        return None
+    stripped = token.strip()
+    return stripped or None
+
+
 def resolve_internal_auth(
     environ: Optional[Mapping[str, str]] = None,
 ) -> InternalAuth:
     """Resolve the internal auth policy, refusing an implicit open surface."""
     env = os.environ if environ is None else environ
-    token = env.get(ENV_INTERNAL_TOKEN)
-    if token is not None and token.strip():
+    token = normalize_internal_token(env.get(ENV_INTERNAL_TOKEN))
+    if token is not None:
         return InternalAuth(token=token)
     dev_mode = str(env.get(ENV_INTERNAL_DEV_MODE, "")).strip().lower()
     if dev_mode in ("1", "true", "yes", "on"):

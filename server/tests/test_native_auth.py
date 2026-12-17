@@ -97,6 +97,19 @@ def test_internal_token_is_required_unless_explicit_dev_mode_is_enabled():
     assert auth.token is None
 
 
+def test_resolve_internal_auth_trims_surrounding_whitespace():
+    """Verify the replica and clients agree when the env secret is padded."""
+    auth = resolve_internal_auth(
+        environ={"SDCAL_INTERNAL_TOKEN": f"  {TOKEN}  "}
+    )
+    assert auth.token == TOKEN
+    with make_client(auth) as client:
+        response = client.get(
+            "/accounts", headers={INTERNAL_TOKEN_HEADER: TOKEN}
+        )
+    assert response.status_code == 200
+
+
 def test_protected_endpoints_reject_missing_and_wrong_tokens():
     """Verify missing headers get 401 and incorrect secrets get 403."""
     auth = resolve_internal_auth(environ={"SDCAL_INTERNAL_TOKEN": TOKEN})
