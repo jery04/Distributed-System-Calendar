@@ -152,6 +152,82 @@ def test_follower_append_is_persisted(tmp_path):
         storage.close()
 
 
+def test_follower_append_with_identical_prefix_persists_new_suffix(tmp_path):
+    """Verify replayed entries preserve the log and persist only new ones."""
+    path = tmp_path / "raft.db"
+    node, storage = open_node(path, node_id="n3", peers=("n0",))
+    assert node.handle_append_entries(
+        AppendEntries(
+            term=1,
+            leader_id="n0",
+            prev_log_index=0,
+            prev_log_term=0,
+            entries=[entry(1)],
+        )
+    ).success
+    assert node.handle_append_entries(
+        AppendEntries(
+            term=1,
+            leader_id="n0",
+            prev_log_index=0,
+            prev_log_term=0,
+            entries=[entry(1), entry(2)],
+        )
+    ).success
+    assert node.log.entries == [entry(1), entry(2)]
+    assert storage.load_log() == [entry(1), entry(2)]
+    storage.close()
+
+
+def test_same_term_conflicting_entry_does_not_diverge_memory_and_disk(tmp_path):
+    """Verify a forged same-term entry cannot overwrite persisted state."""
+    path = tmp_path / "raft.db"
+    node, storage = open_node(path, node_id="n3", peers=("n0",))
+    first = node.handle_append_entries(
+        AppendEntries(
+            term=1,
+            leader_id="n0",
+            prev_log_index=0,
+            prev_log_term=0,
+            entries=[
+                LogEntry(
+                    index=1,
+                    term=1,
+                    command={"msg_id": "m1", "v": "A"},
+                )
+            ],
+        )
+    )
+    assert first.success is True
+
+    conflicting = node.handle_append_entries(
+        AppendEntries(
+            term=1,
+            leader_id="n0",
+            prev_log_index=0,
+            prev_log_term=0,
+            entries=[
+                LogEntry(
+                    index=1,
+                    term=1,
+                    command={"msg_id": "m1", "v": "B"},
+                )
+            ],
+        )
+    )
+    assert conflicting.success is False
+    expected = [LogEntry(index=1, term=1, command={"msg_id": "m1", "v": "A"})]
+    assert node.log.entries == expected
+    assert storage.load_log() == expected
+    storage.close()
+
+    restarted, storage = open_node(path, node_id="n3", peers=("n0",))
+    try:
+        assert restarted.log.entries == expected
+    finally:
+        storage.close()
+
+
 def test_follower_truncation_is_persisted(tmp_path):
     """Verify that follower truncation is persisted."""
     path = tmp_path / "raft.db"

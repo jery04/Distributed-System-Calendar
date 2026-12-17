@@ -531,7 +531,9 @@ class RaftNode:
             return AppendEntriesResponse(self.current_term, False)
         if message.entries:
             if replace_from is None:
-                self._persist_log(message.entries)
+                appended = candidate.slice(self.log.last_index + 1)
+                if appended:
+                    self._persist_log(appended)
             else:
                 self._persist_log(
                     candidate.slice(replace_from), truncate_from=replace_from

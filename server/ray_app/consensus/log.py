@@ -87,6 +87,8 @@ class RaftLog:
             existing = self.entry(entry.index)
             if existing is not None:
                 if existing.term == entry.term:
+                    if existing.command != entry.command:
+                        return False
                     continue
                 self.truncate_from(entry.index)
             if entry.index != self.last_index + 1:

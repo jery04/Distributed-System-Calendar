@@ -85,6 +85,21 @@ def test_append_entries_is_idempotent_for_same_term():
     assert [entry.index for entry in log.entries] == [1, 2]
 
 
+def test_append_entries_rejects_same_term_with_a_different_command():
+    """Verify a conflicting same-term entry is never silently accepted."""
+    log = RaftLog()
+    log.append(make_entry(1, term=1, command={"msg_id": "m1", "v": "A"}))
+
+    accepted = log.append_entries(
+        0,
+        0,
+        [make_entry(1, term=1, command={"msg_id": "m1", "v": "B"})],
+    )
+
+    assert accepted is False
+    assert log.entry(1).command == {"msg_id": "m1", "v": "A"}
+
+
 def test_append_entries_rejects_compacted_previous_index():
     """Verify that append entries rejects compacted previous index."""
     log = RaftLog()
