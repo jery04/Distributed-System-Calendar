@@ -3,6 +3,7 @@
 import http.client
 import json
 import os
+import select
 import threading
 import urllib.parse
 from typing import Any, Dict, List, Mapping, Optional, Tuple
@@ -44,7 +45,6 @@ class PooledHttpClient:
             ("", "", parsed.path or "/", parsed.query, "")
         )
         key = (parsed.scheme, parsed.hostname, port)
-        connection = self._acquire(key, timeout)
         request_headers = {
             "Accept": "application/json",
             "Connection": "keep-alive",
@@ -54,32 +54,46 @@ class PooledHttpClient:
         if body is not None:
             encoded = json.dumps(body, sort_keys=True).encode("utf-8")
             request_headers["Content-Type"] = "application/json"
-        try:
-            connection.request(
-                method, target, body=encoded, headers=request_headers
-            )
-            response = connection.getresponse()
-            raw = response.read()
-            reusable = not response.will_close
-            status = response.status
-        except (OSError, TimeoutError, http.client.HTTPException) as exc:
-            self._discard(connection)
-            raise TransportError(
-                f"raft: cluster request to {url} failed: {exc!r}"
-            ) from exc
-        if reusable:
-            self._release(key, connection)
-        else:
-            connection.close()
-        payload: Any = None
-        if raw:
+        for attempt in range(2):
+            connection, reused = self._acquire(key, timeout)
             try:
-                payload = json.loads(raw.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                connection.request(
+                    method, target, body=encoded, headers=request_headers
+                )
+                response = connection.getresponse()
+                raw = response.read()
+                reusable = not response.will_close
+                status = response.status
+            except (
+                OSError,
+                TimeoutError,
+                http.client.HTTPException,
+            ) as exc:
+                self._discard(connection)
+                if (
+                    attempt == 0
+                    and reused
+                    and method.upper() in ("GET", "HEAD", "OPTIONS")
+                    and _is_stale_connection_error(exc)
+                ):
+                    continue
                 raise TransportError(
-                    f"raft: cluster response from {url} was not JSON"
+                    f"raft: cluster request to {url} failed: {exc!r}"
                 ) from exc
-        return status, payload
+            if reusable:
+                self._release(key, connection)
+            else:
+                connection.close()
+            payload: Any = None
+            if raw:
+                try:
+                    payload = json.loads(raw.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    raise TransportError(
+                        f"raft: cluster response from {url} was not JSON"
+                    ) from exc
+            return status, payload
+        raise AssertionError("unreachable")
 
     def close(self) -> None:
         """Close every idle pooled connection."""
@@ -94,22 +108,30 @@ class PooledHttpClient:
         for connection in connections:
             connection.close()
 
-    def _acquire(self, key: Tuple[str, str, int], timeout: float) -> Any:
+    def _acquire(
+        self, key: Tuple[str, str, int], timeout: float
+    ) -> Tuple[Any, bool]:
         """Take an idle connection or create a new one for ``key``."""
         with self._lock:
             if self._closed:
                 raise RuntimeError("raft: cluster HTTP client is closed")
             pool = self._pool.setdefault(key, [])
-            if pool:
+            while pool:
                 connection = pool.pop()
+                if _idle_connection_is_stale(connection):
+                    self._discard(connection)
+                    continue
                 connection.timeout = timeout
                 if getattr(connection, "sock", None) is not None:
                     connection.sock.settimeout(timeout)
-                return connection
+                return connection, True
         scheme, host, port = key
         if scheme == "https":
-            return http.client.HTTPSConnection(host, port, timeout=timeout)
-        return http.client.HTTPConnection(host, port, timeout=timeout)
+            return (
+                http.client.HTTPSConnection(host, port, timeout=timeout),
+                False,
+            )
+        return http.client.HTTPConnection(host, port, timeout=timeout), False
 
     def _release(
         self, key: Tuple[str, str, int], connection: Any
@@ -425,6 +447,32 @@ class NativeRaftCluster:
                 "/sync?" + urllib.parse.urlencode(query),
             )
         raise ValueError(f"raft: unsupported leader method {method!r}")
+
+
+def _idle_connection_is_stale(connection: Any) -> bool:
+    """Detect an idle keep-alive socket already closed by the server."""
+    sock = getattr(connection, "sock", None)
+    if sock is None:
+        return True
+    try:
+        readable, _, _ = select.select([sock], [], [], 0)
+    except (OSError, ValueError):
+        return True
+    return bool(readable)
+
+
+def _is_stale_connection_error(exc: BaseException) -> bool:
+    """Identify errors caused by a keep-alive socket closed by the peer."""
+    return isinstance(
+        exc,
+        (
+            http.client.RemoteDisconnected,
+            http.client.BadStatusLine,
+            ConnectionResetError,
+            ConnectionAbortedError,
+            BrokenPipeError,
+        ),
+    )
 
 
 def _base_url(node_id: str, address: Any) -> str:

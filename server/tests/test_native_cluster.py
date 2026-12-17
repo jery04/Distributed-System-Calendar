@@ -63,6 +63,7 @@ class FakeNativeCluster:
         self.state_requests = []
         self.auth_rejections = []
         self.connection_count = 0
+        self.close_connections = False
         self.snapshot = copy.deepcopy(SNAPSHOT)
         self.accounts = {"alice": {"password_salt": "s", "password_hash": "h"}}
         self.sync_data = {"entries": [{"index": 1}], "next": 1, "as_of": 4}
@@ -128,6 +129,8 @@ class FakeNativeCluster:
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+                if cluster.close_connections:
+                    self.close_connection = True
 
             def _authorized(self):
                 """Require the configured shared token."""
@@ -410,6 +413,26 @@ def test_native_cluster_reuses_pooled_http_connections():
         assert cluster.statuses()["n0"]["role"] == "leader"
         assert len(fake.status_requests) == 2
         assert fake.connection_count == 1
+    finally:
+        cluster.close()
+        fake.close()
+
+
+def test_native_cluster_retries_after_an_idle_connection_was_closed():
+    """Verify a stale keep-alive socket does not turn a read into a failure."""
+    fake = FakeNativeCluster(size=1)
+    fake.close_connections = True
+    fake.set_nodes(n0=leader_status(term=1, confirmed=True))
+    cluster = NativeRaftCluster(
+        {"n0": fake.urls["n0"]},
+        internal_token=TOKEN,
+        client_timeout=0.5,
+    )
+    try:
+        assert cluster.statuses()["n0"]["role"] == "leader"
+        assert cluster.statuses()["n0"]["role"] == "leader"
+        assert len(fake.status_requests) == 2
+        assert fake.connection_count == 2
     finally:
         cluster.close()
         fake.close()

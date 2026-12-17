@@ -1685,9 +1685,6 @@ Not executed in T11, with reasons:
 
 ### Open issues
 
-- Pre-existing pooled keep-alive staleness can make the first `/ready` call
-  after idle return 503; a repeat succeeds. Unchanged by T11 and not part of
-  this migration.
 - `RAY_REMOVAL_HANDOFF.md` is intentionally gitignored (local planning note),
   so its T11 update exists on disk but is not committed.
 
