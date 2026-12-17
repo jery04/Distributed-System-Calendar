@@ -302,6 +302,24 @@ def test_lone_surrogate_command_is_rejected_instead_of_crashing_the_service(clie
     assert ok.status_code == 200
 
 
+def test_login_rejects_lone_surrogate_password_without_crashing_the_service(client):
+    """Verify invalid Unicode password attempts return 401, not 500."""
+    registered = client.post(
+        "/v1/auth/register",
+        json={"user_id": "ana", "password": "secure password"},
+    )
+    assert registered.status_code == 201
+
+    response = client.post(
+        "/v1/auth/login",
+        content='{"user_id":"ana","password":"\\ud800"}',
+        headers={"Content-Type": "application/json"},
+    )
+
+    assert response.status_code == 401
+    assert response.json()["detail"]["reason"] == "invalid_credentials"
+
+
 def test_reserved_system_identity_cannot_register(client):
     """Verify that reserved system identity cannot register."""
     response = client.post(

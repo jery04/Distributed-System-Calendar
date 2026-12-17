@@ -25,3 +25,8 @@ def test_verify_password_hashes_missing_accounts_to_avoid_user_enumeration(
 def test_verify_password_rejects_a_missing_password_without_hashing():
     """Verify that verify password rejects a missing password without hashing."""
     assert auth.verify_password(None, None) is False
+
+
+def test_verify_password_rejects_lone_surrogate_password():
+    """Verify invalid Unicode passwords are rejected instead of raising."""
+    assert auth.verify_password("\ud800", None) is False

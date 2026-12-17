@@ -126,7 +126,10 @@ def verify_password(password: object, account: Dict[str, str]) -> bool:
     except (KeyError, ValueError):
         return False
     actual = hashlib.pbkdf2_hmac(
-        "sha256", password.encode("utf-8"), salt, PASSWORD_ITERATIONS
+        "sha256",
+        password.encode("utf-8", "surrogatepass"),
+        salt,
+        PASSWORD_ITERATIONS,
     )
     return hmac.compare_digest(actual, expected)
 
