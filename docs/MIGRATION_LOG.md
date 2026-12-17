@@ -1048,8 +1048,9 @@ Branch: `main`, after PRE-T6 (`8096d55`)
   token is a 403, and startup refuses to expose an unauthenticated internal
   surface unless `SDCAL_INTERNAL_DEV_MODE=1` is explicit.
 - `server/native/replica.py` protects `/propose`, `/snapshot`, `/metrics`,
-  `/metrics/reset` and the new leader read endpoints `/state`, `/accounts`
-  and `/sync`. `/health`, `/status` and `/message` stay public, as before.
+  `/metrics/reset`, the new leader read endpoints `/state`, `/accounts` and
+  `/sync`, and the Raft RPC endpoint `/message`. `NativeTransport` sends the
+  shared token on replica RPCs. `/health` and `/status` stay public.
 - `server/cmd/sdcal_replica.py` resolves the internal auth policy at startup
   and passes it to `create_replica_app`.
 - Existing native tests now state their auth policy explicitly
@@ -1061,7 +1062,7 @@ Branch: `main`, after PRE-T6 (`8096d55`)
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `SDCAL_CLUSTER_CLIENT_TIMEOUT` | `3.0` s | Facade HTTP timeout, separate from the replica transport |
-| `SDCAL_INTERNAL_TOKEN` | — | Shared secret required by every internal replica endpoint |
+| `SDCAL_INTERNAL_TOKEN` | — | Shared secret required by internal replica endpoints (`/health` and `/status` stay public) |
 | `SDCAL_INTERNAL_DEV_MODE` | unset | `1`/`true`/`yes`/`on` explicitly allows an unauthenticated internal surface |
 | `SDCAL_RAFT_TRANSPORT_TIMEOUT` | `0.1` s | Replica-to-replica Raft RPC timeout (T4, unchanged) |
 

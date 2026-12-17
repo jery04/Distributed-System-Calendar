@@ -9,6 +9,8 @@ from server.native.auth import (
     resolve_internal_auth,
 )
 from server.native.replica import ReplicaRuntime, create_replica_app
+from server.ray_app.consensus.codec import encode
+from server.ray_app.consensus.messages import PreVote, PreVoteResponse
 
 TOKEN = "internal-test-token-that-is-long-enough"
 
@@ -28,6 +30,11 @@ class AuthReplica:
     def status(self):
         """Return a minimal replica status."""
         return {"node_id": "n0", "role": "leader", "term": 1}
+
+    def handle_message(self, message):
+        """Accept one Raft RPC and return a deterministic reply."""
+        del message
+        return PreVoteResponse(0, True)
 
     def propose(self, command):
         """Record and accept one proposal."""
@@ -131,6 +138,30 @@ def test_explicit_dev_mode_allows_requests_without_a_token():
     with make_client(auth) as client:
         response = client.post("/propose", json={"msg_id": "m1"})
     assert response.status_code == 200
+
+
+def test_message_endpoint_requires_the_internal_token():
+    """Verify Raft RPC injection is rejected without the shared secret."""
+    auth = resolve_internal_auth(environ={"SDCAL_INTERNAL_TOKEN": TOKEN})
+    payload = encode(PreVote(1, "n1", 0, 0))
+    headers = {"content-type": "application/octet-stream"}
+    with make_client(auth) as client:
+        missing = client.post(
+            "/message", content=payload, headers=headers
+        )
+        assert missing.status_code == 401
+        wrong = client.post(
+            "/message",
+            content=payload,
+            headers={**headers, INTERNAL_TOKEN_HEADER: "not-the-token"},
+        )
+        assert wrong.status_code == 403
+        accepted = client.post(
+            "/message",
+            content=payload,
+            headers={**headers, INTERNAL_TOKEN_HEADER: TOKEN},
+        )
+        assert accepted.status_code == 200
 
 
 def test_public_health_and_status_do_not_require_the_token():

@@ -375,6 +375,7 @@ def create_replica_app(
     @app.post("/message")
     def message(
         payload: bytes = Body(..., media_type="application/octet-stream"),
+        _: None = Depends(require_internal_token),
     ) -> Response:
         """Decode one Raft RPC, handle it and encode the reply."""
         try:

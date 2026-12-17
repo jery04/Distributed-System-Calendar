@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from server.native.auth import ENV_INTERNAL_TOKEN, INTERNAL_TOKEN_HEADER
 from server.native.config import build_config
 from server.native.replica import build_replica
 from server.native.transport import (
@@ -46,6 +47,7 @@ class FakePeer:
         self.delay = 0.0
         self.reply = PreVoteResponse(0, True)
         self.received = []
+        self.headers = []
         self._lock = threading.Lock()
         owner = self
 
@@ -57,6 +59,7 @@ class FakePeer:
                 with owner._lock:
                     owner.requests += 1
                     owner.received.append(decode(body))
+                    owner.headers.append(dict(self.headers.items()))
                     status = owner.status
                     delay = owner.delay
                     reply = owner.reply
@@ -103,6 +106,14 @@ class FakePeer:
         with self._lock:
             return self.requests, list(self.received)
 
+    def sent_headers(self):
+        """Return lower-cased copies of the headers seen on each request."""
+        with self._lock:
+            return [
+                {key.lower(): value for key, value in headers.items()}
+                for headers in self.headers
+            ]
+
     def __enter__(self):
         """Start the peer when entering a context."""
         return self.start()
@@ -123,6 +134,30 @@ def test_transport_round_trips_messages_over_http():
         requests, received = peer.snapshot()
         assert requests == 1
         assert received == [PreVote(1, "n0", 0, 0)]
+
+
+def test_transport_sends_the_internal_token_header():
+    """Verify peers receive the configured shared secret on every RPC."""
+    with FakePeer() as peer:
+        transport = NativeTransport(
+            {"n1": peer.url},
+            timeout=0.5,
+            internal_token="raft-shared-secret",
+        )
+
+        transport.send("n0", "n1", PreVote(1, "n0", 0, 0))
+
+        headers = peer.sent_headers()
+        assert headers[0][INTERNAL_TOKEN_HEADER.lower()] == "raft-shared-secret"
+
+
+def test_transport_reads_the_internal_token_from_the_environment(monkeypatch):
+    """Verify replica RPCs use the same environment secret as the server."""
+    monkeypatch.setenv(ENV_INTERNAL_TOKEN, "raft-env-secret")
+
+    transport = transport_from_environment({})
+
+    assert transport.internal_token == "raft-env-secret"
 
 
 def test_transport_preserves_binary_snapshots():
@@ -344,6 +379,7 @@ def test_reset_forgets_failures_for_one_peer():
 def test_build_replica_uses_the_native_transport(monkeypatch, tmp_path):
     """Verify that the replica process wires peers into NativeTransport."""
     monkeypatch.setenv(ENV_TIMEOUT, "0.2")
+    monkeypatch.setenv(ENV_INTERNAL_TOKEN, "replica-shared-secret")
     config = build_config(
         replica_id="n0",
         peers={"n1": "http://127.0.0.1:8091", "n2": "http://127.0.0.1:8092"},
@@ -361,5 +397,6 @@ def test_build_replica_uses_the_native_transport(monkeypatch, tmp_path):
             "n2": "http://127.0.0.1:8092",
         }
         assert replica.transport.timeout == 0.2
+        assert replica.transport.internal_token == "replica-shared-secret"
     finally:
         replica.close()

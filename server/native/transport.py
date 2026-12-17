@@ -11,6 +11,8 @@ from typing import Any, Dict, Mapping, Optional
 from server.ray_app.consensus.codec import CodecError, decode, encode
 from server.ray_app.consensus.transport import TransportError
 
+from .auth import ENV_INTERNAL_TOKEN, INTERNAL_TOKEN_HEADER
+
 DEFAULT_TIMEOUT = 0.1
 DEFAULT_FAILURE_THRESHOLD = 2
 DEFAULT_FAILURE_COOLDOWN = 0.5
@@ -31,6 +33,7 @@ class NativeTransport:
         failure_threshold: int = DEFAULT_FAILURE_THRESHOLD,
         failure_cooldown: float = DEFAULT_FAILURE_COOLDOWN,
         message_path: str = DEFAULT_MESSAGE_PATH,
+        internal_token: Optional[str] = None,
     ) -> None:
         """Validate the peer map and the failure policy."""
         if peers is None:
@@ -50,6 +53,7 @@ class NativeTransport:
         ):
             raise ValueError("raft: transport message path must start with /")
         self.message_path = message_path
+        self.internal_token = internal_token
         self.peers: Dict[str, str] = {}
         for peer_id, address in peers.items():
             self.peers[str(peer_id)] = _peer_address(peer_id, address)
@@ -90,14 +94,17 @@ class NativeTransport:
                 f"raft: message from {source} to {target} dropped: {exc}"
             ) from exc
 
+        headers = {
+            "Content-Type": "application/octet-stream",
+            "Accept": "application/octet-stream",
+        }
+        if self.internal_token is not None:
+            headers[INTERNAL_TOKEN_HEADER] = self.internal_token
         request = urllib.request.Request(
             f"{address}{self.message_path}",
             data=payload,
             method="POST",
-            headers={
-                "Content-Type": "application/octet-stream",
-                "Accept": "application/octet-stream",
-            },
+            headers=headers,
         )
         try:
             with self._opener.open(request, timeout=self.timeout) as response:
@@ -195,6 +202,7 @@ def transport_from_environment(
         timeout=timeout,
         failure_threshold=threshold,
         failure_cooldown=cooldown,
+        internal_token=env.get(ENV_INTERNAL_TOKEN),
     )
 
 
