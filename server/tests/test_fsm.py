@@ -39,6 +39,36 @@ def test_request_and_snapshot_replay():
     assert replayed.applied_index == 1
 
 
+def test_snapshot_restore_keeps_current_seen_map_with_applied_index_msg_id():
+    """Verify a message named applied_index is not mistaken for legacy data."""
+    fsm = CalendarFSM()
+    command = request(msg_id="applied_index")
+    assert fsm.apply(command)["code"] == 200
+
+    restored = CalendarFSM.from_snapshot(fsm.snapshot())
+
+    assert restored.seen == fsm.seen
+    second = restored.apply(command)
+    assert second["deduplicated"] is True
+    assert restored.applied_index == 1
+
+
+def test_snapshot_restore_migrates_legacy_flat_seen_map():
+    """Verify legacy snapshots still restore their flat msg_id table."""
+    legacy_seen = {
+        "01J00000000000000000000000": {
+            "applied_index": 1,
+            "result": {"ok": True},
+        }
+    }
+
+    restored = CalendarFSM.from_snapshot(
+        {"seen": legacy_seen, "applied_index": 1}
+    )
+
+    assert restored.seen == {"*": legacy_seen}
+
+
 def test_read_snapshot_omits_sync_history():
     """Verify that read snapshot omits sync history."""
     fsm = CalendarFSM()

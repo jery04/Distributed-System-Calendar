@@ -1140,7 +1140,10 @@ class CalendarFSM:
         fsm.busy = copy.deepcopy(snapshot.get("busy", {}))
         stored_seen = copy.deepcopy(snapshot.get("seen", {}))
         if stored_seen and all(
-            isinstance(value, dict) and "applied_index" in value
+            isinstance(value, dict)
+            and isinstance(value.get("applied_index"), int)
+            and not isinstance(value.get("applied_index"), bool)
+            and "result" in value
             for value in stored_seen.values()
         ):
             fsm.seen = {"*": stored_seen}
