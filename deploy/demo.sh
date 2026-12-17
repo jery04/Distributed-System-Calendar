@@ -32,7 +32,7 @@ trap cleanup EXIT
 
 "$ROOT/deploy/up-native.sh"
 
-COMMAND='{"deployment_id":"dep1","group_id":"team","msg_id":"01J00000000000000000000010","type":"REQUEST","uid":"alice:01J00000000000000000000011","sender_id":"alice","key_id":"key1","sequence":1,"seen_sequence":0,"client_sent_at":"2026-11-20T00:00:00Z","payload":{"title":"Demo nativa","kind":"group","participants":["bob"]}}'
+COMMAND='{"deployment_id":"dep1","group_id":"team","msg_id":"01J00000000000000000000010","type":"REQUEST","uid":"alice:01J00000000000000000000011","sender_id":"alice","key_id":"key1","sequence":1,"seen_sequence":0,"client_sent_at":"2026-11-20T00:00:00Z","payload":{"title":"Demo nativa","kind":"personal","start":"2026-11-21T10:00:00Z","end":"2026-11-21T11:00:00Z"}}'
 
 log "creando propuesta a través de la API 1"
 curl -fsS -X POST http://localhost:8081/v1/commands \

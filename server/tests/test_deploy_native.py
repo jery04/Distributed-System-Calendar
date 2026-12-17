@@ -114,6 +114,31 @@ def _joined_options(command: list, option: str) -> list:
     return values
 
 
+def test_demo_command_works_when_only_alice_is_configured(monkeypatch):
+    """Verify the documented alice-only setup can run demo.sh's command."""
+    from fastapi.testclient import TestClient
+
+    from server.ray_app import api
+    from server.ray_app.coordinator import Coordinator
+
+    script = (DEPLOY / "demo.sh").read_text(encoding="utf-8")
+    match = re.search(r"^COMMAND='([^']+)'$", script, re.MULTILINE)
+    assert match, "demo.sh must define COMMAND"
+    command = json.loads(match.group(1))
+
+    monkeypatch.setenv("SDCAL_AUTH_SECRET", "s" * 48)
+    monkeypatch.setenv("SDCAL_API_TOKENS", json.dumps({"alice": "a" * 40}))
+    monkeypatch.setattr(api, "local_coordinator", Coordinator())
+    api.set_cluster(None)
+    response = TestClient(api.app).post(
+        "/v1/commands",
+        json=command,
+        headers={"Authorization": "Bearer " + "a" * 40},
+    )
+
+    assert response.status_code == 200, response.text
+
+
 def test_ray_runtime_artifacts_and_dependency_are_removed():
     """Verify Ray deployment files and dependency are deleted."""
     for name in (
