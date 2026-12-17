@@ -119,6 +119,14 @@ class RaftReplica:
         has_expired_events = getattr(self.state, "has_expired_events", None)
         if not callable(has_expired_events) or not has_expired_events(now):
             return
+        if not self.node.status()["quorum_confirmed"]:
+            return
+        if any(
+            entry.index > self.node.commit_index
+            and entry.command.get("type") == "EVALUATE"
+            for entry in self.node.log.entries
+        ):
+            return
         self.node.propose(
             {
                 "deployment_id": "sd-calendar",
