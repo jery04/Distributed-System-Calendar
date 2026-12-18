@@ -1766,3 +1766,67 @@ tasks; no Ray import or deployment artifact was added.
 ### Commits
 
 - `feat: cluster.yaml configuration for replicas and peers`
+
+## T13 — Timeout profiles
+
+Date: 2026-12-18
+Branch: `main`, after T12 (`a831f2a`)
+
+### Changes
+
+- Added `server/native/profiles.py` with validated `local`, `lan` and `wan`
+  timeout profiles:
+  - `local`: tick/heartbeat `0.05` s, transport `0.1` s, election
+    `0.5–1.5` s, cooldown `0.5` s (keeps T11 defaults).
+  - `lan`: tick `0.05` s, heartbeat `0.10` s, transport `0.3` s, election
+    `1.5–3.0` s, cooldown `1.0` s.
+  - `wan` starting hypotheses (to be measured, not trusted): tick `0.05` s,
+    heartbeat `0.25` s, transport `1.0` s, election `3.0–6.0` s, cooldown
+    `2.0` s.
+- Validation rejects non-positive/non-finite timings, negative cooldown,
+  high <= low, election low <= 3 heartbeats and election low <= transport
+  timeout.
+- Cluster profile now supplies replica tick/election/heartbeat/transport and
+  failure-cooldown values; `build_replica` passes profile transport defaults
+  to `NativeTransport`, while legacy `SDCAL_RAFT_TRANSPORT_*` environment
+  variables still override them for compatibility.
+
+### Test-first sequence
+
+`server/tests/test_timeout_profiles.py` was written first and failed with
+`ModuleNotFoundError` for the missing profiles module. Tests cover the three
+profiles, WAN hypothesis ranges, validation failures, cluster profile flow
+into replica and transport, legacy env precedence, and a WAN-delay transport
+test where the local timeout fails and the WAN profile succeeds.
+
+### Verification
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -B -m pytest \
+  server/tests/test_timeout_profiles.py server/tests/test_cluster_config.py \
+  server/tests/test_native_replica.py server/tests/test_native_transport.py \
+  server/tests/test_native_cluster.py -q
+```
+
+Result: **93 passed**, 0 failed, 0 skipped. The `tc netem` five-window LAN/WAN
+stability measurement was not executed: it requires network namespace /
+traffic-control privileges unavailable to this user. The local-vs-WAN timeout
+churn behavior is covered by the local delayed-peer test; T17 records the
+full LAN/WAN validation status and limitations.
+
+### Acceptance column
+
+- Profile validation and selection: passed by unit tests.
+- LAN/WAN netem 5 x 60 s windows and p50/p99 recording: **not verified in this
+  environment** (no `tc netem`/namespace privilege); explicit local-churn vs
+  WAN-delay test passed. Full netem harness is covered by T17 and must be run
+  on a privileged Linux test host before claiming acceptance.
+
+### Open issues
+
+- `sdcalctl probe` (optional RTT measurement suggesting a profile) will be
+  added with the CLI in T15.
+
+### Commits
+
+- `feat: timeout profiles with netem stability tests`

@@ -180,6 +180,8 @@ class NativeTransport:
 def transport_from_environment(
     peers: Optional[Mapping[str, str]] = None,
     environ: Optional[Mapping[str, str]] = None,
+    default_timeout: float = DEFAULT_TIMEOUT,
+    default_failure_cooldown: float = DEFAULT_FAILURE_COOLDOWN,
 ) -> NativeTransport:
     """Build a transport whose policy can be tuned through the environment."""
     env = os.environ if environ is None else environ
@@ -187,7 +189,7 @@ def transport_from_environment(
     raw_threshold = env.get(ENV_FAILURE_THRESHOLD)
     raw_cooldown = env.get(ENV_FAILURE_COOLDOWN)
     timeout = (
-        DEFAULT_TIMEOUT
+        _positive_float(default_timeout, "transport timeout")
         if raw_timeout is None
         else _positive_float(raw_timeout, "transport timeout")
     )
@@ -197,7 +199,9 @@ def transport_from_environment(
         else _positive_int(raw_threshold, "transport failure threshold")
     )
     cooldown = (
-        DEFAULT_FAILURE_COOLDOWN
+        _non_negative_float(
+            default_failure_cooldown, "transport failure cooldown"
+        )
         if raw_cooldown is None
         else _non_negative_float(raw_cooldown, "transport failure cooldown")
     )

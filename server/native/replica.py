@@ -299,7 +299,11 @@ def build_replica(
 ) -> RaftReplica:
     """Build the plain replica owned by a native process."""
     if transport is None:
-        transport = transport_from_environment(config.peers)
+        transport = transport_from_environment(
+            config.peers,
+            default_timeout=config.transport_timeout,
+            default_failure_cooldown=config.failure_cooldown,
+        )
     return RaftReplica(
         config.replica_id,
         sorted(config.peers),

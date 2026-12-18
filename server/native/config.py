@@ -12,6 +12,13 @@ from typing import Any, Dict, Mapping, Optional, Tuple
 
 import yaml
 
+from .profiles import (
+    TIMEOUT_PROFILES,
+    TimeoutProfile,
+    get_timeout_profile,
+    validate_timeout_profile,
+)
+
 DEFAULT_DATA_DIR = "data/raft"
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8090
@@ -21,7 +28,7 @@ DEFAULT_ELECTION_TIMEOUT_HIGH = 1.5
 DEFAULT_HEARTBEAT_INTERVAL = 0.05
 DEFAULT_SNAPSHOT_THRESHOLD = 1000
 
-PROFILES = ("local", "lan", "wan")
+PROFILES = tuple(TIMEOUT_PROFILES)
 CLUSTER_REPLICA_IDS = tuple(f"n{index}" for index in range(5))
 CLUSTER_API_COUNT = 3
 
@@ -47,6 +54,8 @@ class ReplicaConfig:
     election_timeout_high: float = DEFAULT_ELECTION_TIMEOUT_HIGH
     heartbeat_interval: float = DEFAULT_HEARTBEAT_INTERVAL
     snapshot_threshold: int = DEFAULT_SNAPSHOT_THRESHOLD
+    transport_timeout: float = 0.1
+    failure_cooldown: float = 0.5
     profile: str = "local"
     internal_token_file: Optional[Path] = None
     api_tokens_file: Optional[Path] = None
@@ -143,12 +152,14 @@ def build_config(
     data_dir: Any,
     host: Any,
     port: Any,
-    tick_interval: Any,
-    election_timeout_low: Any = DEFAULT_ELECTION_TIMEOUT_LOW,
-    election_timeout_high: Any = DEFAULT_ELECTION_TIMEOUT_HIGH,
-    heartbeat_interval: Any = DEFAULT_HEARTBEAT_INTERVAL,
+    tick_interval: Any = None,
+    election_timeout_low: Any = None,
+    election_timeout_high: Any = None,
+    heartbeat_interval: Any = None,
     snapshot_threshold: Any = DEFAULT_SNAPSHOT_THRESHOLD,
     profile: Any = "local",
+    transport_timeout: Any = None,
+    failure_cooldown: Any = None,
     internal_token_file: Any = None,
     api_tokens_file: Any = None,
     auth_secret_file: Any = None,
@@ -161,6 +172,19 @@ def build_config(
         raise ValueError("raft: replica id must match n<number>")
     if not isinstance(peers, Mapping):
         raise ValueError("raft: replica peers must be a mapping")
+    profile_settings = get_timeout_profile(profile)
+    if tick_interval is None:
+        tick_interval = profile_settings.tick_interval
+    if election_timeout_low is None:
+        election_timeout_low = profile_settings.election_timeout_low
+    if election_timeout_high is None:
+        election_timeout_high = profile_settings.election_timeout_high
+    if heartbeat_interval is None:
+        heartbeat_interval = profile_settings.heartbeat_interval
+    if transport_timeout is None:
+        transport_timeout = profile_settings.transport_timeout
+    if failure_cooldown is None:
+        failure_cooldown = profile_settings.failure_cooldown
 
     normalized_peers: Dict[str, str] = {}
     for peer_id, address in peers.items():
@@ -197,6 +221,23 @@ def build_config(
     heartbeat = _positive_float_setting(
         heartbeat_interval, "replica heartbeat interval"
     )
+    transport = _positive_float_setting(
+        transport_timeout, "replica transport timeout"
+    )
+    cooldown = _non_negative_float_setting(
+        failure_cooldown, "replica failure cooldown"
+    )
+    validate_timeout_profile(
+        TimeoutProfile(
+            name=profile,
+            tick_interval=tick,
+            heartbeat_interval=heartbeat,
+            transport_timeout=transport,
+            election_timeout_low=low,
+            election_timeout_high=high,
+            failure_cooldown=cooldown,
+        )
+    )
     if (
         not isinstance(snapshot_threshold, int)
         or isinstance(snapshot_threshold, bool)
@@ -204,11 +245,6 @@ def build_config(
     ):
         raise ValueError(
             "raft: replica snapshot threshold must be a positive integer"
-        )
-
-    if profile not in PROFILES:
-        raise ValueError(
-            "raft: profile must be one of " + ", ".join(PROFILES)
         )
 
     return ReplicaConfig(
@@ -222,6 +258,8 @@ def build_config(
         election_timeout_high=high,
         heartbeat_interval=heartbeat,
         snapshot_threshold=snapshot_threshold,
+        transport_timeout=transport,
+        failure_cooldown=cooldown,
         profile=profile,
         internal_token_file=_optional_path(
             internal_token_file, "internal token file"
@@ -554,7 +592,6 @@ def replica_config_from_cluster(
         data_dir=str(spec.data_dir),
         host=spec.bind_host,
         port=spec.bind_port,
-        tick_interval=DEFAULT_TICK_INTERVAL,
         profile=cluster.profile,
         internal_token_file=str(cluster.internal_token_file),
         api_tokens_file=str(cluster.api_tokens_file),
@@ -704,6 +741,18 @@ def _positive_float_setting(value: Any, field: str) -> float:
         or value <= 0
     ):
         raise ValueError(f"raft: {field} must be positive")
+    return float(value)
+
+
+def _non_negative_float_setting(value: Any, field: str) -> float:
+    """Validate a finite non-negative float setting."""
+    if (
+        not isinstance(value, (int, float))
+        or isinstance(value, bool)
+        or not math.isfinite(value)
+        or value < 0
+    ):
+        raise ValueError(f"raft: {field} must not be negative")
     return float(value)
 
 
