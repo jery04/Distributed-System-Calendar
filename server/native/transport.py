@@ -211,6 +211,7 @@ def transport_from_environment(
     cert_file: Any = None,
     key_file: Any = None,
     ssl_context: Optional[ssl.SSLContext] = None,
+    internal_token: Any = None,
 ) -> NativeTransport:
     """Build a transport whose policy can be tuned through the environment."""
     env = os.environ if environ is None else environ
@@ -234,12 +235,17 @@ def transport_from_environment(
         if raw_cooldown is None
         else _non_negative_float(raw_cooldown, "transport failure cooldown")
     )
+    token = (
+        env.get(ENV_INTERNAL_TOKEN)
+        if internal_token is None
+        else internal_token
+    )
     return NativeTransport(
         peers,
         timeout=timeout,
         failure_threshold=threshold,
         failure_cooldown=cooldown,
-        internal_token=normalize_internal_token(env.get(ENV_INTERNAL_TOKEN)),
+        internal_token=normalize_internal_token(token),
         ca_file=ca_file,
         cert_file=cert_file,
         key_file=key_file,

@@ -43,9 +43,11 @@ Web interface (Vite, port 5173)
   (`restart: unless-stopped` plus healthchecks).
 - Replica ports (`8090`) are internal to the `sdcal` Docker network and are not
   published on the host.
-- All containers run on the same machine, so this protects against container
-  failures but **not** against the host going down. Multi-host deployment is
-  out of scope.
+- All containers in `deploy/up-native.sh` run on the same machine, so that
+  reference script protects against container failures but not host failure.
+  Multi-host placement uses the shared `cluster.yaml` plus `sdcalctl` and
+  `sdcald --config cluster.yaml --api-id api-N`; the client-side API URL list
+  is the `apis[].advertise_url` entries from that file.
 
 See [`deploy/manual-deployment.md`](deploy/manual-deployment.md) for the full
 topology, endpoint authentication, failure model, environment variables and

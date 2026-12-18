@@ -96,6 +96,47 @@ builds the images. When it finishes, the APIs are available at
 `http://localhost:8083`. `.\start.ps1 -Rebuild` forces a build from the current
 source; `SDCAL_SKIP_BUILD=0` does the same from Bash.
 
+## 🧩 Multi-host `cluster.yaml` (replicas and APIs)
+
+The shared `cluster.yaml` format is the source of truth for a multi-host
+placement. It names the timeout profile, secret/TLS files, exactly 5 replica
+entries (`n0..n4`) and exactly 3 stateless API entries (`api-1..api-3`). Each
+entry has a logical placement `host`, a `bind` listen address and an
+independent `advertise_url`; relative paths resolve beside the YAML file.
+
+```bash
+# Generate the project CA and per-replica/API certificates once.
+python3 -m server.cmd.sdcalctl gen-certs --config cluster.yaml
+
+# Check files, counts and placement warnings (a host holding >2 replicas).
+python3 -m server.cmd.sdcalctl validate --config cluster.yaml
+
+# Start only the replicas placed on one host (docker default, or native).
+python3 -m server.cmd.sdcalctl up --config cluster.yaml --host host-a
+python3 -m server.cmd.sdcalctl up --config cluster.yaml --host host-a --runtime native
+
+# Serve one stateless API entry from the same file (repeat API 1..3 on their hosts).
+python3 -m server.cmd.sdcald --config cluster.yaml --api-id api-1
+```
+
+An API process started with `--config` takes its bind host/port from its
+`apis[]` entry, talks to all 5 replica `advertise_url` values, and reads the
+auth/secret and TLS files named by the YAML (no duplicate secret environment
+variables are required). If replica URLs are `https://`, the API entry must
+have both `tls_cert_file` and `tls_key_file`: they are its client certificate
+to the replicas and its HTTPS server certificate for clients. `validate`
+prints placement warnings, and `sdcalctl status` shows leader, term, applied
+index and every replica's view.
+
+The client-side list of API URLs is the list of `apis[].advertise_url` values
+in `cluster.yaml` (for example `https://api-a.example:8081`,
+`https://api-b.example:8082`, `https://api-c.example:8083`). Clients may send
+requests to any entry and retry another if one API is down. The offline-first
+UI is unchanged and still uses one configured API base URL. If a reverse proxy
+is desired, `sdcalctl load-balancer --config cluster.yaml --format haproxy`
+(or `--format caddy`) prints plain load-balancing plumbing over those API
+URLs; it is optional plumbing, not part of consensus or replica failover.
+
 ## 🔐 HTTP endpoint authentication
 
 Replica port `8090` is only reachable on the internal Docker network, but not
@@ -340,8 +381,12 @@ volumes keep their native names; no Ray head or worker exists.
 
 ## 🚫 Known limitations
 
-- All containers run on one host; a host failure stops the whole deployment.
-  Multi-host deployment is not part of this reference deployment.
+- The reference `deploy/up-native.sh` still runs all containers on one host;
+  multi-host placement is defined by `cluster.yaml` and operated per host with
+  `sdcalctl` (see the multi-host section above).
 - The Ray ports (`6379`, `8265`) are no longer used or published.
 - The API package path is still `server/ray_app` for compatibility with
   existing imports, but it contains no Ray dependency or runtime code.
+- The offline-first UI is unchanged by multi-host support; its API URL list
+  remains a single configured endpoint. The client-side API URL list is
+  documented as the `apis[].advertise_url` entries in `cluster.yaml`.

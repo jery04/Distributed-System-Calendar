@@ -10,10 +10,12 @@ from server.native.ctl import (
     DEFAULT_PROBE_SAMPLES,
     DEFAULT_PROBE_TIMEOUT,
     DEFAULT_RUNTIME,
+    caddy_config,
     down_host,
     docker_run_command,
     format_status,
     get_status,
+    haproxy_config,
     native_replica_command,
     probe_cluster,
     rolling_restart,
@@ -88,6 +90,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--force",
         action="store_true",
         help="overwrite existing certificate files",
+    )
+
+    lb = commands.add_parser(
+        "load-balancer",
+        help="print plain HAProxy or Caddy plumbing for the API entries",
+    )
+    lb.add_argument("--config", required=True, help="path to cluster.yaml")
+    lb.add_argument(
+        "--format",
+        choices=("haproxy", "caddy"),
+        default="haproxy",
+        help="load-balancer configuration to print",
     )
 
     probe = commands.add_parser(
@@ -220,6 +234,17 @@ def cmd_gen_certs(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_load_balancer(args: argparse.Namespace) -> int:
+    """Print optional reverse-proxy plumbing for the API entries."""
+    cluster = load_cluster_config(args.config)
+    if args.format == "caddy":
+        text = caddy_config(cluster)
+    else:
+        text = haproxy_config(cluster)
+    print(text.rstrip())
+    return 0
+
+
 def cmd_probe(args: argparse.Namespace) -> int:
     """Measure RTT and print the suggested timeout profile."""
     cluster = load_cluster_config(args.config)
@@ -257,6 +282,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "status": cmd_status,
         "rolling-restart": cmd_rolling_restart,
         "gen-certs": cmd_gen_certs,
+        "load-balancer": cmd_load_balancer,
         "probe": cmd_probe,
         "render": cmd_render,
     }

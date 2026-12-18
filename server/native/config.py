@@ -103,6 +103,24 @@ class ApiSpec:
 
 
 @dataclass(frozen=True)
+class ApiConfig:
+    """One stateless API entry derived from ``cluster.yaml``."""
+
+    api_id: str
+    profile: str
+    peers: Dict[str, str]
+    host: str
+    port: int
+    advertise_url: str
+    internal_token_file: Path
+    api_tokens_file: Path
+    auth_secret_file: Path
+    tls_ca_file: Path
+    tls_cert_file: Optional[Path] = None
+    tls_key_file: Optional[Path] = None
+
+
+@dataclass(frozen=True)
 class ClusterConfig:
     """Validated ``cluster.yaml`` shared by local, LAN and WAN deployment."""
 
@@ -599,6 +617,51 @@ def replica_config_from_cluster(
         tls_ca_file=str(cluster.tls_ca_file),
         tls_cert_file=str(spec.tls_cert_file),
         tls_key_file=str(spec.tls_key_file),
+    )
+
+
+def api_config_from_cluster(
+    cluster: ClusterConfig, api_id: str
+) -> ApiConfig:
+    """Build one stateless API process configuration from a cluster file."""
+    try:
+        spec = cluster.apis[api_id]
+    except KeyError as exc:
+        raise ValueError(
+            f"raft: unknown API {api_id!r} in cluster config"
+        ) from exc
+    peers = {
+        replica_id: replica.advertise_url
+        for replica_id, replica in sorted(cluster.replicas.items())
+    }
+    return ApiConfig(
+        api_id=spec.id,
+        profile=cluster.profile,
+        peers=peers,
+        host=spec.bind_host,
+        port=spec.bind_port,
+        advertise_url=spec.advertise_url,
+        internal_token_file=cluster.internal_token_file,
+        api_tokens_file=cluster.api_tokens_file,
+        auth_secret_file=cluster.auth_secret_file,
+        tls_ca_file=cluster.tls_ca_file,
+        tls_cert_file=spec.tls_cert_file,
+        tls_key_file=spec.tls_key_file,
+    )
+
+
+def api_config_from_args(args: Any) -> Optional[ApiConfig]:
+    """Build one API configuration from CLI arguments and ``cluster.yaml``."""
+    config_path = getattr(args, "config", None)
+    if not config_path:
+        return None
+    api_id = getattr(args, "api_id", None) or getattr(args, "id", None)
+    if not api_id:
+        raise ValueError(
+            "raft: api id is required with --config (--api-id api-1)"
+        )
+    return api_config_from_cluster(
+        load_cluster_config(config_path), str(api_id)
     )
 
 

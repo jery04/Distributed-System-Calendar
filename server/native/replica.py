@@ -1,5 +1,6 @@
 """Native Raft replica runtime and its internal HTTP surface."""
 
+import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -15,7 +16,13 @@ from server.ray_app.consensus.transport import TransportError
 from server.ray_app.logging_config import get_logger
 from server.ray_app.raft_actor import RaftReplica
 
-from .auth import INTERNAL_TOKEN_HEADER, InternalAuth, resolve_internal_auth
+from .auth import (
+    ENV_INTERNAL_TOKEN,
+    INTERNAL_TOKEN_HEADER,
+    InternalAuth,
+    normalize_internal_token,
+    resolve_internal_auth,
+)
 from .config import DEFAULT_TICK_INTERVAL, ReplicaConfig
 from .metrics import ReplicaMetrics
 from .transport import transport_from_environment
@@ -293,6 +300,23 @@ class ReplicaRuntime:
         )
 
 
+def _internal_token_from_config(config: ReplicaConfig) -> Optional[str]:
+    """Resolve the outbound internal token from env or cluster secret file."""
+    token = normalize_internal_token(os.environ.get(ENV_INTERNAL_TOKEN))
+    if token is not None:
+        return token
+    path = config.internal_token_file
+    if path is None or not path.is_file():
+        return None
+    try:
+        token = path.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise ValueError(
+            f"raft: cannot read internal token file {path}: {exc}"
+        ) from exc
+    return token or None
+
+
 def build_replica(
     config: ReplicaConfig,
     transport: Optional[Any] = None,
@@ -315,10 +339,12 @@ def build_replica(
                 "cert_file": config.tls_cert_file,
                 "key_file": config.tls_key_file,
             }
+        token = _internal_token_from_config(config)
         transport = transport_from_environment(
             config.peers,
             default_timeout=config.transport_timeout,
             default_failure_cooldown=config.failure_cooldown,
+            internal_token=token,
             **tls_kwargs,
         )
     return RaftReplica(

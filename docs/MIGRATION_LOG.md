@@ -1987,3 +1987,78 @@ deprecation warning). Full suite: **469 passed**, 0 failed, 0 skipped.
 ### Commits
 
 - `feat: sdcalctl for validate, up, down, status and rolling restart`
+
+## T16 — Multi-host API configuration
+
+Date: 2026-12-18
+Branch: `main`, after T15 (`1638788`)
+
+### Changes
+
+- Added `ApiConfig` and `api_config_from_cluster` / `api_config_from_args` in
+  `server/native/config.py`. An API entry selects its `bind` host/port,
+  `profile` and optional API TLS cert/key, and receives all 5 replica
+  `advertise_url` values plus the shared internal-token, API-tokens, auth
+  secret and CA paths from `cluster.yaml`.
+- Extended `server/cmd/sdcald.py` with `--config PATH` and
+  `--api-id`/`--id api-N`:
+  - applies `SDCAL_AUTH_SECRET`, `SDCAL_API_TOKENS` and
+    `SDCAL_INTERNAL_TOKEN` from the YAML files for the serving lifetime and
+    restores the previous environment afterward;
+  - validates certificate/secret files before attaching the cluster;
+  - connects to HTTPS replicas with the project CA and the API entry's
+    client certificate/key, and serves HTTPS with the same cert/key when
+    configured. HTTP replica entries remain supported without API TLS paths.
+- Fixed `build_replica` / `transport_from_environment` so replicas started
+  from `cluster.yaml` use the internal token file for outbound Raft RPCs as
+  well as inbound authentication. This was found by the real integration
+  test returning 401 on `/message` before the fix.
+- Added `haproxy_config` and `caddy_config` in `server/native/ctl.py` plus
+  `sdcalctl load-balancer --config PATH --format haproxy|caddy`. Both are
+  documented as optional plain load-balancing plumbing, not consensus or
+  failover, and print only API endpoints.
+- Documented the client-side API URL list as `apis[].advertise_url` in
+  `cluster.yaml` in `README.md` and `deploy/manual-deployment.md`. The
+  offline-first UI was not changed.
+
+### Test-first sequence
+
+`server/tests/test_api_config.py` was written first and failed collection
+with `ImportError: cannot import name 'api_config_from_cluster'`. After the
+configuration and CLI wiring passed, the load-balancer CLI test failed with
+`invalid choice: 'load-balancer'` before that command was added. The real
+5-replica + 3-API HTTPS integration test then failed because replica RPCs
+received 401 responses; loading the internal token file in the replica
+transport fixed it and the test passed.
+
+### Verification
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -B -m pytest \
+  server/tests/test_api_config.py server/tests/test_sdcalctl.py \
+  server/tests/test_mtls.py server/tests/test_cluster_config.py \
+  server/tests/test_timeout_profiles.py server/tests/test_native_transport.py \
+  server/tests/test_native_cluster.py server/tests/test_native_replica.py \
+  server/tests/test_sdcald.py -q
+```
+
+Result: **131 passed**, 0 failed, 0 skipped (one third-party Starlette/httpx
+warning). Full suite: **479 passed**, 0 failed, 0 skipped.
+
+### Acceptance column
+
+- All 3 stateless APIs run from the same `cluster.yaml` in a real
+  local-process integration test: 5 HTTPS replicas and 3 HTTPS APIs from one
+  config all answer `/ready` with a leader and quorum. Passed.
+- APIs serve the same data: a command written through `api-1` appears through
+  `api-2` and `api-3`. Passed.
+- Killing one API does not stop the others: after terminating `api-1`, the
+  remaining two still answer `/ready` and serve the data. Passed.
+- Client-side API URL list documented from `apis[].advertise_url`; optional
+  HAProxy/Caddy output contains only API endpoints. Passed.
+- Separate physical hosts for the 3 APIs: **not verified here**; local
+  multi-process HTTPS validation only. T17/T18 own cross-host/OS validation.
+
+### Commits
+
+- `feat: multi-host API configuration`

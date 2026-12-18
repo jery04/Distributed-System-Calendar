@@ -239,6 +239,38 @@ def systemd_unit(cluster: ClusterConfig, replica_id: str) -> str:
     )
 
 
+def haproxy_config(cluster: ClusterConfig) -> str:
+    """Render plain HAProxy load-balancing plumbing for the API entries."""
+    lines = [
+        "# Plain load-balancing plumbing; stop replicas or APIs independently.",
+        "frontend sdcal_apis",
+        "  bind *:8080",
+        "  default_backend sdcal_apis",
+        "",
+        "backend sdcal_apis",
+        "  balance roundrobin",
+    ]
+    for api_id in sorted(cluster.apis):
+        api = cluster.apis[api_id]
+        lines.append(
+            f"  server {api.id} {api.bind_host}:{api.bind_port} check"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def caddy_config(cluster: ClusterConfig) -> str:
+    """Render plain Caddy reverse-proxy plumbing for the API entries."""
+    upstreams = " ".join(
+        cluster.apis[api_id].advertise_url for api_id in sorted(cluster.apis)
+    )
+    return (
+        "# Plain load-balancing plumbing; stop replicas or APIs independently.\n"
+        ":8080 {\n"
+        f"  reverse_proxy {upstreams}\n"
+        "}\n"
+    )
+
+
 def up_host(
     cluster: ClusterConfig,
     host: str,

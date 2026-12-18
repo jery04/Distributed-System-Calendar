@@ -1,12 +1,21 @@
 """Starts the calendar API over the native HTTP Raft cluster."""
 
 import argparse
+import json
 import os
+import ssl
+from pathlib import Path
+from typing import Any, Dict, Mapping, Optional, Sequence
 
 import uvicorn
 
 ENV_RAFT_PEERS = "SDCAL_RAFT_PEERS"
+ENV_AUTH_SECRET = "SDCAL_AUTH_SECRET"
+ENV_API_TOKENS = "SDCAL_API_TOKENS"
+ENV_INTERNAL_TOKEN = "SDCAL_INTERNAL_TOKEN"
 DEFAULT_RUNTIME = "native"
+DEFAULT_HOST = "0.0.0.0"
+DEFAULT_PORT = 8080
 RUNTIMES = ("native",)
 
 
@@ -19,8 +28,20 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_RUNTIME,
         help="Raft runtime: native HTTP replicas (default)",
     )
-    parser.add_argument("--host", default="0.0.0.0")
-    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument(
+        "--config",
+        default=None,
+        help="path to cluster.yaml shared by replicas and APIs",
+    )
+    parser.add_argument(
+        "--api-id",
+        "--id",
+        dest="api_id",
+        default=None,
+        help="API entry id api-1..api-3 (required with --config)",
+    )
+    parser.add_argument("--host", default=None)
+    parser.add_argument("--port", type=int, default=None)
     parser.add_argument(
         "--no-ray",
         "--embedded",
@@ -45,11 +66,18 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def native_cluster_from_args(args: argparse.Namespace):
-    """Build the native HTTP cluster facade from CLI arguments or the environment."""
+def native_cluster_from_args(
+    args: argparse.Namespace,
+    api_config: Optional[Any] = None,
+) -> Any:
+    """Build the native HTTP cluster facade from CLI arguments or the env."""
     from server.native.cluster import NativeRaftCluster
-    from server.native.config import parse_peers
+    from server.native.config import api_config_from_args, parse_peers
 
+    if api_config is None and getattr(args, "config", None):
+        api_config = api_config_from_args(args)
+    if api_config is not None:
+        return _cluster_from_api_config(api_config)
     raw = args.raft_peers
     if raw is None:
         raw = os.environ.get(ENV_RAFT_PEERS)
@@ -66,28 +94,183 @@ def native_cluster_from_args(args: argparse.Namespace):
     return NativeRaftCluster(peers)
 
 
-def main() -> None:
+def _cluster_from_api_config(config: Any) -> Any:
+    """Build the cluster facade for one API entry in ``cluster.yaml``."""
+    from server.native.cluster import NativeRaftCluster
+
+    token = _read_secret(config.internal_token_file, "internal token file")
+    tls_options = _cluster_tls_kwargs(config)
+    return NativeRaftCluster(
+        config.peers,
+        internal_token=token,
+        **tls_options,
+    )
+
+
+def _cluster_tls_kwargs(config: Any) -> Dict[str, str]:
+    """Return mTLS client options for API-to-replica calls."""
+    cert_file = config.tls_cert_file
+    key_file = config.tls_key_file
+    https_peers = any(
+        str(url).startswith("https://")
+        for url in config.peers.values()
+    )
+    if cert_file is None and key_file is None:
+        if https_peers:
+            raise ValueError(
+                f"raft: API {config.api_id} requires tls_cert_file and "
+                "tls_key_file for HTTPS replicas"
+            )
+        return {}
+    if cert_file is None or key_file is None:
+        raise ValueError(
+            f"raft: API {config.api_id} must set both tls_cert_file "
+            "and tls_key_file"
+        )
+    for path, kind in (
+        (config.tls_ca_file, "CA certificate"),
+        (cert_file, f"API {config.api_id} certificate"),
+        (key_file, f"API {config.api_id} private key"),
+    ):
+        if not Path(path).is_file():
+            raise ValueError(f"raft: missing {kind}: {path}")
+    from server.native.tls import create_client_ssl_context
+
+    create_client_ssl_context(
+        config.tls_ca_file, cert_file, key_file
+    )
+    return {
+        "ca_file": str(config.tls_ca_file),
+        "cert_file": str(cert_file),
+        "key_file": str(key_file),
+    }
+
+
+def _server_tls_kwargs(config: Any) -> Dict[str, Any]:
+    """Return public uvicorn TLS options when the API has a certificate."""
+    if config.tls_cert_file is None and config.tls_key_file is None:
+        return {}
+    return {
+        "ssl_certfile": str(config.tls_cert_file),
+        "ssl_keyfile": str(config.tls_key_file),
+        "ssl_ca_certs": str(config.tls_ca_file),
+        "ssl_cert_reqs": ssl.CERT_NONE,
+    }
+
+
+def _api_environment(config: Any) -> Dict[str, str]:
+    """Read API secrets from the files named by ``cluster.yaml``."""
+    auth_secret = _read_secret(config.auth_secret_file, "auth secret file")
+    if len(auth_secret.encode("utf-8")) < 32:
+        raise ValueError(
+            "auth: SDCAL_AUTH_SECRET must be at least 32 bytes"
+        )
+    internal_token = _read_secret(
+        config.internal_token_file, "internal token file"
+    )
+    try:
+        raw_tokens = Path(config.api_tokens_file).read_text(
+            encoding="utf-8"
+        )
+    except OSError as exc:
+        raise ValueError(
+            f"raft: cannot read API tokens file "
+            f"{config.api_tokens_file}: {exc}"
+        ) from exc
+    try:
+        parsed_tokens = json.loads(raw_tokens)
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            f"raft: invalid API tokens file "
+            f"{config.api_tokens_file}: {exc}"
+        ) from exc
+    if not isinstance(parsed_tokens, dict) or not parsed_tokens:
+        raise ValueError(
+            "raft: API tokens file must contain a non-empty JSON object: "
+            f"{config.api_tokens_file}"
+        )
+    return {
+        ENV_AUTH_SECRET: auth_secret,
+        ENV_INTERNAL_TOKEN: internal_token,
+        ENV_API_TOKENS: json.dumps(parsed_tokens, sort_keys=True),
+    }
+
+
+def _read_secret(path: Any, kind: str) -> str:
+    """Read and trim one non-empty secret file."""
+    try:
+        value = Path(path).read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise ValueError(f"raft: cannot read {kind} {path}: {exc}") from exc
+    if not value:
+        raise ValueError(f"raft: {kind} is empty: {path}")
+    return value
+
+
+def _apply_environment(updates: Mapping[str, str]) -> Dict[str, Optional[str]]:
+    """Apply environment updates and return the previous values."""
+    previous: Dict[str, Optional[str]] = {}
+    for name, value in updates.items():
+        previous[name] = os.environ.get(name)
+        os.environ[name] = value
+    return previous
+
+
+def _restore_environment(previous: Mapping[str, Optional[str]]) -> None:
+    """Restore environment values saved by ``_apply_environment``."""
+    for name, value in previous.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
+
+
+def main(argv: Optional[Sequence[str]] = None) -> None:
     """Parse command-line options and start the API over native Raft."""
     native_cluster = None
     parser = build_parser()
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     from server.ray_app.api import set_cluster
+
+    api_config = None
+    env_updates: Dict[str, str] = {}
+    server_tls: Dict[str, Any] = {}
+    try:
+        from server.native.config import api_config_from_args
+
+        api_config = api_config_from_args(args)
+        if api_config is not None:
+            # Validate every secret/TLS input before attaching a cluster.
+            env_updates = _api_environment(api_config)
+            _cluster_tls_kwargs(api_config)
+            server_tls = _server_tls_kwargs(api_config)
+            host = args.host or api_config.host
+            port = args.port if args.port is not None else api_config.port
+        else:
+            host = args.host or DEFAULT_HOST
+            port = args.port if args.port is not None else DEFAULT_PORT
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))
 
     if args.no_ray or args.raft_replicas <= 0:
         set_cluster(None)
     else:
         try:
-            native_cluster = native_cluster_from_args(args)
-        except ValueError as exc:
+            native_cluster = native_cluster_from_args(args, api_config)
+        except (ValueError, OSError) as exc:
             parser.error(str(exc))
         set_cluster(native_cluster)
 
     from server.ray_app.api import app
 
+    previous_env: Dict[str, Optional[str]] = {}
     try:
-        uvicorn.run(app, host=args.host, port=args.port)
+        if env_updates:
+            previous_env = _apply_environment(env_updates)
+        uvicorn.run(app, host=host, port=port, **server_tls)
     finally:
+        _restore_environment(previous_env)
         if native_cluster is not None:
             native_cluster.close()
 
