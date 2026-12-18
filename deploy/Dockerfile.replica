@@ -7,9 +7,9 @@ COPY client ./client
 
 COPY deploy/wheelhouse /wheelhouse
 ARG PIP_ARGS="--timeout 60 --retries 10"
-# Native replica image: no Ray dependency.
+# Native replica / API images need PyYAML for cluster.yaml, no Ray dependency.
 RUN pip install --no-cache-dir $PIP_ARGS --find-links=/wheelhouse \
-      "fastapi>=0.110" "uvicorn>=0.27" "cryptography>=42" \
+      "fastapi>=0.110" "uvicorn>=0.27" "cryptography>=42" "PyYAML>=6" \
   && rm -rf /wheelhouse
 
 ENV SDCAL_REPLICA_HOST=0.0.0.0 \

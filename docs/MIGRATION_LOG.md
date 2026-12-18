@@ -1902,3 +1902,88 @@ were added to Git.
 ### Commits
 
 - `feat: mutual TLS between replicas with project CA`
+
+## T15 — sdcalctl operator CLI
+
+Date: 2026-12-18
+Branch: `main`, after T14 (`d2ceca8`)
+
+### Changes
+
+- Added `server/native/ctl.py` with:
+  - `validate_cluster`: requires 5 replicas (`n0..n4`), 3 APIs, project CA,
+    CA key, per-replica certificates/keys, secrets and valid certificate
+    validity/SANs; returns placement warnings when a host holds more than two
+    replicas.
+  - `up_host` / `down_host`: scope Docker or native actions to one placement
+    host. Docker replicas run with `--restart unless-stopped`,
+    `--network host`, `--no-healthcheck`, same-path read-only config/cert/
+    secret bind mounts and a writable data-dir mount. Native startup records
+    PIDs under the cluster directory and supports terminating them.
+  - `docker_run_command`, `native_replica_command` and `systemd_unit`:
+    render commands/unit without secret values.
+  - `get_status` / `format_status`: query every replica and display leader,
+    term, applied index, quorum and per-replica reachability/role views;
+    supports project mTLS client context and internal token.
+  - `rolling_restart`: followers first, leader last, one replica at a time;
+    refuses a stop that would leave fewer than 3 healthy replicas and waits
+    for target recovery before the next step.
+  - `probe_cluster` / `suggest_profile`: measures RTT samples (p50/p99
+    nearest-rank) and suggests `local`/`lan`/`wan`.
+- Expanded `server/cmd/sdcalctl.py` with `validate`, `up`, `down`, `status`,
+  `rolling-restart`, `gen-certs`, `probe` and `render --format systemd|
+  docker-run|native-command`.
+- Updated both native Dockerfiles to install `PyYAML>=6` so container
+  entrypoints can load `cluster.yaml`. `docker_run_command` uses the image
+  entrypoint and passes `--config PATH --id nX`.
+
+### Test-first sequence
+
+`server/tests/test_sdcalctl.py` was written first and failed collection with
+`ModuleNotFoundError: server.native.ctl`. After the initial module passed,
+CLI subprocess tests for `validate`, `up`/`down` dry-run and `render` were
+added and failed because the commands were not registered yet. Additional
+tests for API-token list validation and the Docker image YAML dependency
+failed before the corresponding fixes. Tests cover host-scoped actions,
+secret-free rendering, status aggregation/formatting, follower-first dry-run
+and executed rolling restart, quorum-loss refusal, probe statistics/profile
+thresholds and CLI error exits.
+
+### Verification
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -B -m pytest \
+  server/tests/test_sdcalctl.py server/tests/test_mtls.py \
+  server/tests/test_cluster_config.py server/tests/test_timeout_profiles.py \
+  server/tests/test_native_transport.py server/tests/test_native_cluster.py \
+  server/tests/test_native_replica.py -q
+```
+
+Result: **112 passed**, 0 failed, 0 skipped (one third-party Starlette/httpx
+deprecation warning). Full suite: **469 passed**, 0 failed, 0 skipped.
+
+### Acceptance column
+
+- Unit tests with fake process runner and dry-run output: passed.
+- Host-scoped `up`/`down`, restart policy, systemd unit and `docker run`
+  rendering without secret exposure: passed.
+- `status` shows leader, term, applied index and alive replicas from every
+  replica view: passed (aggregate fake client; real multi-host status is
+  covered by T17/T18).
+- `rolling-restart` refuses when quorum would be lost and orders followers
+  before the leader: passed.
+- Real Docker/native multi-host deployment execution: **not run here**
+  (deployment and data-volume mutation scripts are outside this validation
+  session; T17/T18 own real environment results).
+
+### Open issues
+
+- Native `up` starts recorded processes; durable restart-on-failure for
+  native hosts is provided by the rendered systemd unit (Linux) or service
+  wrapper (Windows) documented in T19.
+- T16 still needs to launch the 3 stateless API entries from the same
+  `cluster.yaml`.
+
+### Commits
+
+- `feat: sdcalctl for validate, up, down, status and rolling restart`
