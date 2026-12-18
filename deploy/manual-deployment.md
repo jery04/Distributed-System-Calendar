@@ -96,15 +96,43 @@ builds the images. When it finishes, the APIs are available at
 `http://localhost:8083`. `.\start.ps1 -Rebuild` forces a build from the current
 source; `SDCAL_SKIP_BUILD=0` does the same from Bash.
 
+## 🔐 HTTP endpoint authentication
+
+Replica port `8090` is only reachable on the internal Docker network, but not
+every endpoint on it requires a shared secret.
+
+### Replica HTTP endpoints
+
+| Endpoint | Authentication |
+| --- | --- |
+| `GET /health`, `GET /status` | Public on the internal network (no token); used by container healthchecks and leader discovery. They expose liveness and Raft status metadata, not calendar data. |
+| `GET /metrics`, `POST /metrics/reset`, `POST /message`, `POST /propose`, `POST /snapshot`, `GET /state`, `GET /accounts`, `GET /sync` | Require `X-SDCAL-Internal-Token` matching the trimmed `SDCAL_INTERNAL_TOKEN`. A missing token returns 401 and an incorrect token returns 403. `/message` carries the Raft RPCs, and `NativeTransport` sends the header on every replica call. |
+
+`SDCAL_INTERNAL_TOKEN` is trimmed, and blank or whitespace-only values are
+treated as unset. The replica refuses to start without a token unless
+`SDCAL_INTERNAL_DEV_MODE=1` (or `true`/`yes`/`on`) is set explicitly; that
+development mode disables the token check on protected replica endpoints and
+must not be used in a deployment.
+
+### API HTTP endpoints
+
+API containers publish ports `8081`–`8083`. Route authentication is separate
+from the replica shared secret:
+
+| Endpoint | Authentication |
+| --- | --- |
+| `GET /health`, `GET /ready`, `POST /v1/auth/register`, `POST /v1/auth/login` | Public (no bearer token). Register/login and `/ready` require `SDCAL_AUTH_SECRET`; register/login are rate-limited. `/ready` also requires a leader with quorum in cluster mode. |
+| `GET /v1/auth/me`, `POST /v1/users/validate`, `POST /v1/commands`, `POST /v1/command`, `GET /v1/status`, `GET /v1/kv/{key}`, `GET /v1/availability`, `GET /v1/conflicts`, `GET /v1/sync` | Require `Authorization: Bearer <token>` issued by login/register or configured through `SDCAL_API_TOKENS`. |
+
 ## ⚙️ Environment variables
 
 Deployment scripts:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `SDCAL_AUTH_SECRET` | — (required, >= 32 chars) | Shared secret for signed user sessions. Also required by `/ready` in local mode. |
+| `SDCAL_AUTH_SECRET` | — (required, >= 32 chars) | Shared secret for signed user sessions and `/ready` in every mode. |
 | `SDCAL_API_TOKENS` | empty | Optional JSON map `user -> token` or `user -> [tokens]`; each token >= 32 chars. Passed to APIs. |
-| `SDCAL_INTERNAL_TOKEN` | generated per run | Shared secret (`X-SDCAL-Internal-Token`) for internal replica endpoints, passed to replicas and APIs. |
+| `SDCAL_INTERNAL_TOKEN` | generated per run | Shared secret (`X-SDCAL-Internal-Token`) for protected internal replica endpoints, passed to replicas and APIs. `/health` and `/status` stay public. |
 | `SDCAL_REPLICAS` | `5` | Number of Raft replicas (and `sdcal-data-N` volumes); must be >= 3 for a quorum. |
 | `SDCAL_APIS` | `3` | Number of API containers, published on `8081` .. `8080+SDCAL_APIS`. |
 | `SDCAL_NETWORK` | `sdcal` | Docker network name. |
@@ -121,7 +149,7 @@ API process (`python -m server.cmd.sdcald`):
 | `--runtime native` | `native` | Only supported runtime; `ray` is rejected. |
 | `SDCAL_RAFT_PEERS` / `--raft-peers` | — (required in cluster mode) | JSON map of replica ID to base URL, for example `{"n0":"http://sdcal-replica-1:8090",...}`. |
 | `SDCAL_CLUSTER_CLIENT_TIMEOUT` | `3.0` s | HTTP client timeout used by the API-side cluster facade. |
-| `SDCAL_INTERNAL_TOKEN` | — (required with authenticated replicas) | Sent as `X-SDCAL-Internal-Token` on internal calls. |
+| `SDCAL_INTERNAL_TOKEN` | — (required with authenticated replicas) | Sent as `X-SDCAL-Internal-Token` on protected internal calls. |
 | `SDCAL_AUTH_SECRET` | — | Session signing secret (`/ready` requires it). |
 | `SDCAL_API_TOKENS` | — | Static bearer tokens (JSON map user -> token/list). |
 | `--no-ray`, `--embedded`, `--raft-replicas 0` | cluster mode | Local single-process coordinator without Raft, for development only. |
@@ -142,8 +170,8 @@ Replica process (`python -m server.cmd.sdcal_replica`):
 | `--election-timeout-high` / `SDCAL_REPLICA_ELECTION_TIMEOUT_HIGH` | `1.5` s | Maximum election timeout. |
 | `--heartbeat-interval` / `SDCAL_REPLICA_HEARTBEAT_INTERVAL` | `0.05` s | Leader heartbeat interval. |
 | `--snapshot-threshold` / `SDCAL_REPLICA_SNAPSHOT_THRESHOLD` | `1000` | Applied log entries between automatic snapshots. |
-| `SDCAL_INTERNAL_TOKEN` | — | Shared secret required on internal endpoints. |
-| `SDCAL_INTERNAL_DEV_MODE` | unset | `1`/`true`/`yes`/`on` explicitly allows an unauthenticated internal surface (development only). |
+| `SDCAL_INTERNAL_TOKEN` | — | Shared secret required on protected replica endpoints (`/health` and `/status` stay public). |
+| `SDCAL_INTERNAL_DEV_MODE` | unset | `1`/`true`/`yes`/`on` explicitly allows protected replica endpoints without a token (development only). |
 
 Replica-to-replica transport (read by each replica process):
 
@@ -152,7 +180,7 @@ Replica-to-replica transport (read by each replica process):
 | `SDCAL_RAFT_TRANSPORT_TIMEOUT` | `0.1` s | Per-RPC HTTP timeout between replicas. |
 | `SDCAL_RAFT_TRANSPORT_FAILURE_THRESHOLD` | `2` | Consecutive failures before marking a peer down. |
 | `SDCAL_RAFT_TRANSPORT_FAILURE_COOLDOWN` | `0.5` s | How long a failed peer is skipped. |
-| `SDCAL_INTERNAL_TOKEN` | — | Sent as `X-SDCAL-Internal-Token` on replica RPCs. |
+| `SDCAL_INTERNAL_TOKEN` | — | Sent as `X-SDCAL-Internal-Token` on replica RPCs (`/message`). |
 
 ## ⏱️ Timeouts and timings
 
@@ -263,8 +291,8 @@ python3 -m server.cmd.sdcald --no-ray --port 8081
 ```
 
 In local mode `/v1/status` reports `middleware: "local"` and
-`coordinator_alive: true`; `/ready` requires `SDCAL_AUTH_SECRET` and `/health`
-does not.
+`coordinator_alive: true`; as in cluster mode, `/ready` requires
+`SDCAL_AUTH_SECRET` and `/health` does not.
 
 ## 💥 Run the chaos scripts
 

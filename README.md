@@ -48,7 +48,9 @@ Web interface (Vite, port 5173)
   out of scope.
 
 See [`deploy/manual-deployment.md`](deploy/manual-deployment.md) for the full
-topology, failure model, environment variables and timeouts.
+topology, endpoint authentication, failure model, environment variables and
+timeouts. Replica `/health` and `/status` stay public on the internal network;
+all other replica endpoints require `X-SDCAL-Internal-Token` in deployment.
 
 ## 📋 Requirements
 

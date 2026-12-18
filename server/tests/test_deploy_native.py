@@ -114,6 +114,67 @@ def _joined_options(command: list, option: str) -> list:
     return values
 
 
+def test_manual_documents_public_and_protected_http_endpoints():
+    """Verify docs distinguish public probes from token-protected endpoints."""
+    manual = (DEPLOY / "manual-deployment.md").read_text(encoding="utf-8")
+
+    replica_start = manual.index("### Replica HTTP endpoints")
+    replica_end = manual.index("\n## ", replica_start)
+    replica_section = manual[replica_start:replica_end]
+    rows = [
+        line for line in replica_section.splitlines() if line.startswith("|")
+    ]
+
+    public_row = next(
+        row for row in rows if "`GET /health`" in row
+    )
+    assert "`GET /status`" in public_row
+    assert "public" in public_row.lower()
+
+    protected_row = next(
+        row for row in rows if "`POST /message`" in row
+    )
+    for endpoint in (
+        "GET /metrics",
+        "POST /metrics/reset",
+        "POST /message",
+        "POST /propose",
+        "POST /snapshot",
+        "GET /state",
+        "GET /accounts",
+        "GET /sync",
+    ):
+        assert f"`{endpoint}`" in protected_row, endpoint
+    assert "X-SDCAL-Internal-Token" in protected_row
+    assert "401" in protected_row and "403" in protected_row
+    assert "SDCAL_INTERNAL_DEV_MODE" in replica_section
+
+    api_start = manual.index("### API HTTP endpoints")
+    api_end = manual.index("\n## ", api_start)
+    api_section = manual[api_start:api_end]
+    api_rows = [
+        line for line in api_section.splitlines() if line.startswith("|")
+    ]
+    api_public = next(row for row in api_rows if "`GET /health`" in row)
+    assert "`GET /ready`" in api_public
+    assert "`POST /v1/auth/register`" in api_public
+    assert "`POST /v1/auth/login`" in api_public
+    auth_row = next(row for row in api_rows if "`GET /v1/status`" in row)
+    for path in (
+        "GET /v1/auth/me",
+        "POST /v1/users/validate",
+        "POST /v1/commands",
+        "POST /v1/command",
+        "GET /v1/status",
+        "GET /v1/kv/{key}",
+        "GET /v1/availability",
+        "GET /v1/conflicts",
+        "GET /v1/sync",
+    ):
+        assert f"`{path}`" in auth_row, path
+    assert "Bearer" in auth_row
+
+
 def test_demo_command_works_when_only_alice_is_configured(monkeypatch):
     """Verify the documented alice-only setup can run demo.sh's command."""
     from fastapi.testclient import TestClient
