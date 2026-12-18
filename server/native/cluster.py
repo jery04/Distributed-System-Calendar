@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 import select
+import ssl
 import threading
 import urllib.parse
 from typing import Any, Dict, List, Mapping, Optional, Tuple
@@ -17,6 +18,7 @@ from .auth import (
     INTERNAL_TOKEN_HEADER,
     normalize_internal_token,
 )
+from .tls import create_client_ssl_context
 
 DEFAULT_CLIENT_TIMEOUT = 3.0
 ENV_CLIENT_TIMEOUT = "SDCAL_CLUSTER_CLIENT_TIMEOUT"
@@ -25,11 +27,14 @@ ENV_CLIENT_TIMEOUT = "SDCAL_CLUSTER_CLIENT_TIMEOUT"
 class PooledHttpClient:
     """Small synchronous HTTP client that keeps one connection per origin."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self, ssl_context: Optional[ssl.SSLContext] = None
+    ) -> None:
         """Initialize an empty keep-alive connection pool."""
         self._pool: Dict[Tuple[str, str, int], List[Any]] = {}
         self._lock = threading.Lock()
         self._closed = False
+        self.ssl_context = ssl_context
 
     def request_json(
         self,
@@ -132,7 +137,12 @@ class PooledHttpClient:
         scheme, host, port = key
         if scheme == "https":
             return (
-                http.client.HTTPSConnection(host, port, timeout=timeout),
+                http.client.HTTPSConnection(
+                    host,
+                    port,
+                    timeout=timeout,
+                    context=self.ssl_context,
+                ),
                 False,
             )
         return http.client.HTTPConnection(host, port, timeout=timeout), False
@@ -165,6 +175,10 @@ class NativeRaftCluster:
         client_timeout: Optional[float] = None,
         internal_token: Optional[str] = None,
         client: Optional[PooledHttpClient] = None,
+        ca_file: Any = None,
+        cert_file: Any = None,
+        key_file: Any = None,
+        ssl_context: Optional[ssl.SSLContext] = None,
     ) -> None:
         """Validate replica endpoints and the independent HTTP timeout."""
         if not isinstance(replicas, Mapping):
@@ -183,7 +197,26 @@ class NativeRaftCluster:
         if token is None:
             token = os.environ.get(ENV_INTERNAL_TOKEN)
         self.internal_token = normalize_internal_token(token)
-        self._client = client if client is not None else PooledHttpClient()
+        if ssl_context is not None and any(
+            value is not None for value in (ca_file, cert_file, key_file)
+        ):
+            raise ValueError(
+                "raft: cluster TLS must use either ssl_context or cert paths"
+            )
+        if ca_file is not None and ssl_context is None:
+            ssl_context = create_client_ssl_context(
+                ca_file, cert_file, key_file
+            )
+        elif cert_file is not None or key_file is not None:
+            raise ValueError(
+                "raft: cluster TLS requires ca_file with optional client cert"
+            )
+        self.ssl_context = ssl_context
+        self._client = (
+            client
+            if client is not None
+            else PooledHttpClient(ssl_context=ssl_context)
+        )
         self._owns_client = client is None
 
     def __enter__(self) -> "NativeRaftCluster":

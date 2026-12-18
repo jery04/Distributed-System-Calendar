@@ -299,10 +299,27 @@ def build_replica(
 ) -> RaftReplica:
     """Build the plain replica owned by a native process."""
     if transport is None:
+        tls_values = (
+            config.tls_ca_file,
+            config.tls_cert_file,
+            config.tls_key_file,
+        )
+        tls_kwargs = {}
+        if any(value is not None for value in tls_values):
+            if not all(value is not None for value in tls_values):
+                raise ValueError(
+                    "raft: replica TLS requires CA, certificate and key"
+                )
+            tls_kwargs = {
+                "ca_file": config.tls_ca_file,
+                "cert_file": config.tls_cert_file,
+                "key_file": config.tls_key_file,
+            }
         transport = transport_from_environment(
             config.peers,
             default_timeout=config.transport_timeout,
             default_failure_cooldown=config.failure_cooldown,
+            **tls_kwargs,
         )
     return RaftReplica(
         config.replica_id,

@@ -10,13 +10,18 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from server.native.config import build_config, config_from_args
+from server.native.config import (
+    build_config,
+    config_from_args,
+    load_cluster_config,
+)
 from server.native.profiles import (
     TimeoutProfile,
     get_timeout_profile,
     validate_timeout_profile,
 )
 from server.native.replica import build_replica
+from server.native.tls import generate_certificates
 from server.native.transport import NativeTransport
 from server.ray_app.consensus.codec import encode
 from server.ray_app.consensus.messages import PreVote, PreVoteResponse
@@ -137,6 +142,7 @@ def test_cluster_profile_flows_into_replica_and_transport(tmp_path):
         yaml.safe_dump(cluster_payload(tmp_path, "wan"), sort_keys=False),
         encoding="utf-8",
     )
+    generate_certificates(load_cluster_config(path))
     args = SimpleNamespace(
         config=str(path),
         replica_id="n0",

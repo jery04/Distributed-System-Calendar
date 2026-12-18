@@ -2,6 +2,7 @@
 
 import math
 import os
+import ssl
 import threading
 import time
 import urllib.parse
@@ -16,6 +17,7 @@ from .auth import (
     INTERNAL_TOKEN_HEADER,
     normalize_internal_token,
 )
+from .tls import create_client_ssl_context
 
 DEFAULT_TIMEOUT = 0.1
 DEFAULT_FAILURE_THRESHOLD = 2
@@ -38,13 +40,33 @@ class NativeTransport:
         failure_cooldown: float = DEFAULT_FAILURE_COOLDOWN,
         message_path: str = DEFAULT_MESSAGE_PATH,
         internal_token: Optional[str] = None,
+        ca_file: Any = None,
+        cert_file: Any = None,
+        key_file: Any = None,
+        ssl_context: Optional[ssl.SSLContext] = None,
     ) -> None:
         """Validate the peer map and the failure policy."""
         if peers is None:
             peers = {}
         if not isinstance(peers, Mapping):
             raise ValueError("raft: transport peers must be a mapping")
+        if ssl_context is not None and any(
+            value is not None for value in (ca_file, cert_file, key_file)
+        ):
+            raise ValueError(
+                "raft: transport TLS must use either ssl_context or cert paths"
+            )
         self.timeout = _positive_float(timeout, "transport timeout")
+        if ca_file is not None:
+            if ssl_context is None:
+                ssl_context = create_client_ssl_context(
+                    ca_file, cert_file, key_file
+                )
+        elif cert_file is not None or key_file is not None:
+            raise ValueError(
+                "raft: transport TLS requires ca_file with optional client cert"
+            )
+        self.ssl_context = ssl_context
         self.failure_threshold = _positive_int(
             failure_threshold, "transport failure threshold"
         )
@@ -66,9 +88,12 @@ class NativeTransport:
         self._lock = threading.Lock()
         self.error_count = 0
         # Ignore HTTP(S)_PROXY: Raft peers are addressed directly.
-        self._opener = urllib.request.build_opener(
-            urllib.request.ProxyHandler({})
-        )
+        handlers: list = [urllib.request.ProxyHandler({})]
+        if self.ssl_context is not None:
+            handlers.append(
+                urllib.request.HTTPSHandler(context=self.ssl_context)
+            )
+        self._opener = urllib.request.build_opener(*handlers)
 
     def send(self, source: str, target: str, message: Any) -> Any:
         """Deliver ``message`` to ``target`` and return its decoded reply."""
@@ -182,6 +207,10 @@ def transport_from_environment(
     environ: Optional[Mapping[str, str]] = None,
     default_timeout: float = DEFAULT_TIMEOUT,
     default_failure_cooldown: float = DEFAULT_FAILURE_COOLDOWN,
+    ca_file: Any = None,
+    cert_file: Any = None,
+    key_file: Any = None,
+    ssl_context: Optional[ssl.SSLContext] = None,
 ) -> NativeTransport:
     """Build a transport whose policy can be tuned through the environment."""
     env = os.environ if environ is None else environ
@@ -211,6 +240,10 @@ def transport_from_environment(
         failure_threshold=threshold,
         failure_cooldown=cooldown,
         internal_token=normalize_internal_token(env.get(ENV_INTERNAL_TOKEN)),
+        ca_file=ca_file,
+        cert_file=cert_file,
+        key_file=key_file,
+        ssl_context=ssl_context,
     )
 
 

@@ -1830,3 +1830,75 @@ full LAN/WAN validation status and limitations.
 ### Commits
 
 - `feat: timeout profiles with netem stability tests`
+
+## T14 — Mutual TLS with project CA
+
+Date: 2026-12-18
+Branch: `main`, after T13 (`66f1384`)
+
+### Changes
+
+- Added `server/native/tls.py`:
+  - self-signed project EC P-256 CA (CA key beside `tls_ca_file` with
+    `.key` suffix);
+  - one server+client certificate per replica, SAN derived from its
+    `advertise_url` hostname or IP, reissue helper for rotation and an
+    optional pair per API entry when configured;
+  - private keys written with `0600` permissions and public certificates
+    with `0644`; existing material is refused unless `overwrite=True`;
+  - `create_server_ssl_context` requires a project client certificate;
+  - `create_client_ssl_context` verifies the project CA and hostname and
+    presents the configured client certificate.
+- `NativeTransport` can load the CA/cert/key paths or receive an SSL context;
+  it uses an `HTTPSHandler` with the project context and keeps sending
+  `X-SDCAL-Internal-Token`. `build_replica` passes the cluster TLS paths.
+- `NativeRaftCluster` / `PooledHttpClient` also support project TLS paths for
+  HTTPS replica endpoints.
+- `sdcal_replica` starts uvicorn with `ssl_cert_reqs=CERT_REQUIRED`,
+  `ssl_ca_certs`, `ssl_certfile` and `ssl_keyfile` when started from
+  `cluster.yaml`, validating certificate files before taking the DB lock.
+- Added `server/cmd/sdcalctl.py` with `gen-certs --config PATH [--force]` and
+  a `sdcalctl` console entry point. It prints paths only, never key contents.
+
+### Test-first sequence
+
+`server/tests/test_mtls.py` was written first and failed because
+`server.native.tls` did not exist; the CLI test then failed because
+`server.cmd.sdcalctl` did not exist. Tests cover CA/cert generation, SAN and
+extended key usage, restrictive key modes, valid CA+client cert round trip
+with token header, missing client cert, unknown CA, expired client cert, SAN
+mismatch, the CLI without key logging/overwrite refusal/`--force`, and a real
+`sdcal_replica --config ... --id n0` process requiring client certificates
+over HTTPS.
+
+### Verification
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -B -m pytest server/tests/test_mtls.py \
+  server/tests/test_native_cluster.py server/tests/test_native_transport.py \
+  server/tests/test_native_replica.py server/tests/test_cluster_config.py \
+  server/tests/test_timeout_profiles.py -q
+```
+
+Result: **101 passed**, 0 failed, 0 skipped. The real replica integration
+process test passed with mTLS required; no private key material appeared in
+captured process output. No private keys or generated certificate material
+were added to Git.
+
+### Acceptance column
+
+- Valid CA accepted; unknown CA, missing client cert, expired cert and SAN
+  mismatch rejected: passed.
+- No private key logged or committed: passed (CLI and integration tests
+  assert output has no private key material; only Python sources/tests are
+  committed).
+- `sdcalctl gen-certs`: passed.
+
+### Open issues
+
+- Full multi-host certificate distribution and rotation commands are part of
+  T15/T19; the reusable reissue helper and `--force` option are in place.
+
+### Commits
+
+- `feat: mutual TLS between replicas with project CA`

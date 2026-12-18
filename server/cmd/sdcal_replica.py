@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import ssl
 from typing import Any
 
 import uvicorn
@@ -11,9 +12,10 @@ from server.native.auth import (
     InternalAuth,
     resolve_internal_auth,
 )
-from server.native.config import config_from_args
+from server.native.config import ReplicaConfig, config_from_args
 from server.native.lock import DatabaseLock, DatabaseLockError
 from server.native.replica import ReplicaRuntime, build_replica, create_replica_app
+from server.native.tls import create_server_ssl_context
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -92,6 +94,7 @@ def main() -> None:
     try:
         config = config_from_args(args)
         internal_auth = _resolve_auth(config)
+        tls_options = _tls_options(config)
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
 
@@ -113,6 +116,7 @@ def main() -> None:
             create_replica_app(runtime, internal_auth=internal_auth),
             host=config.host,
             port=config.port,
+            **tls_options,
         )
     finally:
         if runtime is not None:
@@ -131,6 +135,33 @@ def _resolve_auth(config: Any) -> InternalAuth:
             )
         return InternalAuth(token=token)
     return resolve_internal_auth()
+
+
+def _tls_options(config: ReplicaConfig) -> dict:
+    """Return uvicorn mTLS options when the replica has TLS paths."""
+    values = (
+        config.tls_ca_file,
+        config.tls_cert_file,
+        config.tls_key_file,
+    )
+    if not any(value is not None for value in values):
+        return {}
+    if not all(value is not None for value in values):
+        raise ValueError(
+            "raft: replica TLS requires CA, certificate and key"
+        )
+    # Validate the files and certificate chain before taking the DB lock.
+    create_server_ssl_context(
+        config.tls_ca_file,
+        config.tls_cert_file,
+        config.tls_key_file,
+    )
+    return {
+        "ssl_certfile": str(config.tls_cert_file),
+        "ssl_keyfile": str(config.tls_key_file),
+        "ssl_ca_certs": str(config.tls_ca_file),
+        "ssl_cert_reqs": ssl.CERT_REQUIRED,
+    }
 
 
 if __name__ == "__main__":
