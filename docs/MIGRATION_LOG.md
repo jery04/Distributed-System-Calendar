@@ -1693,3 +1693,76 @@ Not executed in T11, with reasons:
 - `docs: document native runtime and failure model` — README,
   `deploy/manual-deployment.md`, `pyproject.toml` metadata, `deploy/stop.sh`
   executable bit and this section.
+
+## T12 — Cluster configuration
+
+Date: 2026-12-18
+Branch: `main`, after T11 (`bf6fb68`)
+
+### Changes
+
+- Added the project-owned `cluster.yaml` schema and strict loader in
+  `server/native/config.py`:
+  - top-level `profile` (`local`, `lan`, `wan`),
+    `internal_token_file`, `api_tokens_file`, `auth_secret_file` and
+    `tls_ca_file`;
+  - exactly five replicas `n0`..`n4` with `id`, `host`, `bind`
+    (`host:port`, including bracketed IPv6), independent `advertise_url`,
+    `data_dir`, `tls_cert_file` and `tls_key_file`;
+  - exactly three API entries with `id`, `host`, `bind`, `advertise_url` and
+    optional `tls_cert_file`/`tls_key_file` pairs.
+- Relative paths resolve against the directory containing `cluster.yaml`.
+  Duplicate replica/API IDs and duplicate advertised URLs across both
+  replica and API entries are rejected, as are wrong counts, invalid URL
+  schemes/paths and malformed bind addresses.
+- Added `ClusterConfig.placement_warnings()`: warns when one placement host
+  holds more than two of the five replicas (losing that host would lose
+  quorum).
+- Extended `ReplicaConfig` with the profile, token/certificate path fields
+  and cluster-derived conversion. `sdcal_replica.py` accepts
+  `--config cluster.yaml --id nX` (in addition to the existing
+  `--replica-id` and environment variables); when a config supplies an
+  internal token file and `SDCAL_INTERNAL_TOKEN` is unset, the token is read
+  from that file.
+- Added `PyYAML>=6` to project dependencies.
+
+### Test-first sequence
+
+`server/tests/test_cluster_config.py` was written first and failed with
+`ImportError` for the missing loader. It covers valid local/LAN/WAN files,
+bind independent from advertised URL, missing top-level and replica fields,
+duplicate IDs/URLs, wrong replica/API counts, invalid bind/URL/profile/ID
+values, placement warnings, `--config`/`--id` selection, unknown replica IDs
+and paths not requiring secrets/certs on disk.
+
+### Verification
+
+Targeted command:
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -B -m pytest \
+  server/tests/test_cluster_config.py server/tests/test_native_replica.py \
+  server/tests/test_native_transport.py server/tests/test_native_cluster.py \
+  server/tests/test_ray_removed.py -q
+```
+
+Result: **90 passed**, 0 failed, 0 skipped (1 third-party deprecation
+warning). Full-suite verification is deferred to the multi-host validation
+tasks; no Ray import or deployment artifact was added.
+
+### Acceptance column
+
+- Loader valid/missing/duplicates/wrong-count/bind-vs-advertise tests:
+  passed.
+- Same format works for local, LAN and WAN: passed in loader tests (real
+  multi-host networking is covered by T17/T18 and is not run on this host).
+
+### Open issues
+
+- T13 will apply the named timeout profile; T14 will consume the TLS paths
+  and certificate generator; T15/T16 will consume the config for CLI and API
+  startup.
+
+### Commits
+
+- `feat: cluster.yaml configuration for replicas and peers`

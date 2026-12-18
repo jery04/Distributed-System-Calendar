@@ -1,10 +1,16 @@
 """Run one native Raft replica process."""
 
 import argparse
+import os
+from typing import Any
 
 import uvicorn
 
-from server.native.auth import resolve_internal_auth
+from server.native.auth import (
+    ENV_INTERNAL_TOKEN,
+    InternalAuth,
+    resolve_internal_auth,
+)
 from server.native.config import config_from_args
 from server.native.lock import DatabaseLock, DatabaseLockError
 from server.native.replica import ReplicaRuntime, build_replica, create_replica_app
@@ -14,7 +20,14 @@ def build_parser() -> argparse.ArgumentParser:
     """Create the CLI parser for a native replica process."""
     parser = argparse.ArgumentParser(description="SD Calendario native replica")
     parser.add_argument(
+        "--config",
+        default=None,
+        help="path to cluster.yaml shared by replicas and APIs",
+    )
+    parser.add_argument(
         "--replica-id",
+        "--id",
+        dest="replica_id",
         default=None,
         help="stable replica id n0..n4 (or SDCAL_REPLICA_ID)",
     )
@@ -78,8 +91,8 @@ def main() -> None:
     args = parser.parse_args()
     try:
         config = config_from_args(args)
-        internal_auth = resolve_internal_auth()
-    except ValueError as exc:
+        internal_auth = _resolve_auth(config)
+    except (ValueError, OSError) as exc:
         parser.error(str(exc))
 
     lock = DatabaseLock(config.lock_path)
@@ -105,6 +118,19 @@ def main() -> None:
         if runtime is not None:
             runtime.close()
         lock.release()
+
+
+def _resolve_auth(config: Any) -> InternalAuth:
+    """Resolve the internal token from cluster config or the environment."""
+    token_file = config.internal_token_file
+    if token_file is not None and not os.environ.get(ENV_INTERNAL_TOKEN):
+        token = token_file.read_text(encoding="utf-8").strip()
+        if not token:
+            raise ValueError(
+                f"raft: internal token file is empty: {token_file}"
+            )
+        return InternalAuth(token=token)
+    return resolve_internal_auth()
 
 
 if __name__ == "__main__":
