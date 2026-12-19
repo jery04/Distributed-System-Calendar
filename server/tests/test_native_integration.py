@@ -1005,9 +1005,9 @@ def test_sdcald_native_runtime_serves_api_against_real_replicas(
             ],
         )
 
-        def fake_run(app, *, host, port):
+        def fake_run(app, **kwargs):
             """Serve the API with a TestClient for the lifetime of main()."""
-            del host, port
+            del kwargs
             with TestClient(app) as client:
                 cluster.wait_for(
                     lambda: client.get("/ready").status_code == 200,

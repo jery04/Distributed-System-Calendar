@@ -32,6 +32,8 @@ DEFAULT_IMAGE = "sdcal-native:local"
 DEFAULT_PROBE_SAMPLES = 10
 DEFAULT_PROBE_TIMEOUT = 2.0
 MIN_SECRET_LENGTH = 32
+STOP_TIMEOUT = 15.0
+STOP_POLL_INTERVAL = 0.05
 
 
 class CtlError(RuntimeError):
@@ -103,12 +105,72 @@ class SystemRunner:
             if log_handle not in (None, subprocess.DEVNULL):
                 log_handle.close()
 
-    def terminate(self, pid: int) -> None:
-        """Request graceful termination of one process by PID."""
+    def terminate(self, pid: int, *, timeout: float = STOP_TIMEOUT) -> None:
+        """Request graceful termination and wait until the process exits."""
+        target = int(pid)
         try:
-            os.kill(int(pid), signal.SIGTERM)
+            os.kill(target, signal.SIGTERM)
         except OSError as exc:
             raise CtlError(f"could not terminate process {pid}: {exc}") from exc
+        deadline = time.monotonic() + timeout
+        while _process_alive(target):
+            if time.monotonic() >= deadline:
+                raise CtlError(
+                    f"process {pid} did not stop within {timeout:g}s"
+                )
+            time.sleep(STOP_POLL_INTERVAL)
+
+
+def _process_alive(pid: int) -> bool:
+    """Return whether ``pid`` is still a running process."""
+    if os.name == "nt":  # pragma: no cover - exercised on Windows only
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = [
+            wintypes.DWORD,
+            wintypes.BOOL,
+            wintypes.DWORD,
+        ]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.GetExitCodeProcess.argtypes = [
+            wintypes.HANDLE,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        handle = kernel32.OpenProcess(0x1000, False, int(pid))
+        if not handle:
+            return False
+        try:
+            code = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return False
+            return code.value == 259
+        finally:
+            kernel32.CloseHandle(handle)
+    stat_path = Path(f"/proc/{pid}/stat")
+    try:
+        contents = stat_path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return False
+    except OSError:
+        pass
+    else:
+        try:
+            state = contents.rsplit(")", 1)[1].split()[0]
+        except (IndexError, ValueError):
+            return True
+        return state != "Z"
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 def validate_cluster(cluster: ClusterConfig) -> List[str]:

@@ -17,6 +17,8 @@ DEFAULT_RUNTIME = "native"
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8080
 RUNTIMES = ("native",)
+# Bound graceful shutdown so idle keep-alive clients cannot block restarts.
+GRACEFUL_SHUTDOWN_TIMEOUT = 5
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -268,7 +270,13 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     try:
         if env_updates:
             previous_env = _apply_environment(env_updates)
-        uvicorn.run(app, host=host, port=port, **server_tls)
+        uvicorn.run(
+            app,
+            host=host,
+            port=port,
+            timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_TIMEOUT,
+            **server_tls,
+        )
     finally:
         _restore_environment(previous_env)
         if native_cluster is not None:

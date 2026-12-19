@@ -26,9 +26,9 @@ def run_main(monkeypatch, argv):
     """Run ``sdcald.main`` with a fake uvicorn and captured arguments."""
     captured = {}
 
-    def fake_run(app, *, host, port):
-        """Record the ASGI app and bind address instead of serving."""
-        captured.update(app=app, host=host, port=port)
+    def fake_run(app, **kwargs):
+        """Record the ASGI app and serve options instead of serving."""
+        captured.update(app=app, **kwargs)
 
     monkeypatch.setattr(sdcald.uvicorn, "run", fake_run)
     monkeypatch.setattr(sys, "argv", ["sdcald", *argv])
@@ -74,6 +74,7 @@ def test_default_runtime_wires_the_native_cluster(monkeypatch):
     assert cluster.node_ids == ["n0", "n1", "n2"]
     assert captured["host"] == "0.0.0.0"
     assert captured["port"] == 8099
+    assert captured["timeout_graceful_shutdown"] == 5
 
 
 def test_native_runtime_reads_peers_from_the_environment(monkeypatch):

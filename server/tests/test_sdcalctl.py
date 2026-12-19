@@ -5,6 +5,7 @@ import os
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,6 +15,7 @@ import yaml
 from server.native.config import load_cluster_config
 from server.native.ctl import (
     CtlError,
+    SystemRunner,
     docker_run_command,
     down_host,
     format_status,
@@ -501,3 +503,58 @@ def test_cli_dry_run_up_down_and_render_without_host_changes(tmp_path):
     assert "sdcal-replica-n2" in docker.stdout
     assert "--restart unless-stopped" in docker.stdout
     assert "--id n2" in docker.stdout
+
+
+def test_system_runner_terminate_waits_for_graceful_exit():
+    """Verify down/restart return only after the replica process exits."""
+    script = (
+        "import signal, sys, time\n"
+        "def stop(*_):\n"
+        "    time.sleep(0.3)\n"
+        "    sys.exit(0)\n"
+        "signal.signal(signal.SIGTERM, stop)\n"
+        "print('ready', flush=True)\n"
+        "while True:\n"
+        "    time.sleep(0.05)\n"
+    )
+    child = subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert child.stdout is not None
+        assert child.stdout.readline().strip() == "ready"
+        started = time.monotonic()
+        SystemRunner().terminate(child.pid)
+        elapsed = time.monotonic() - started
+        assert elapsed >= 0.25
+        assert child.wait(timeout=2.0) == 0
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=5.0)
+
+
+def test_system_runner_terminate_reports_stuck_process():
+    """Verify a process ignoring SIGTERM fails the bounded wait."""
+    script = (
+        "import signal, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "print('ready', flush=True)\n"
+        "while True:\n"
+        "    time.sleep(0.05)\n"
+    )
+    child = subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert child.stdout is not None
+        assert child.stdout.readline().strip() == "ready"
+        with pytest.raises(CtlError, match="did not stop"):
+            SystemRunner().terminate(child.pid, timeout=0.2)
+    finally:
+        child.kill()
+        child.wait(timeout=5.0)

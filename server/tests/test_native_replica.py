@@ -1,4 +1,5 @@
 """Tests for the native replica process and its HTTP surface."""
+import http.client
 import json
 import os
 import signal
@@ -303,6 +304,45 @@ def test_message_endpoint_round_trips_a_raft_rpc(tmp_path):
         )
         assert invalid.status_code == 400
         assert "JSON" in invalid.json()["detail"]["reason"]
+
+
+def test_native_replica_shutdown_is_bounded_with_idle_keepalive_client(tmp_path):
+    """Verify idle keep-alive clients cannot block a replica restart."""
+    port = free_port()
+    process = subprocess.Popen(
+        [sys.executable, "-m", "server.cmd.sdcal_replica"],
+        cwd=REPO_ROOT,
+        env=process_environment(tmp_path, port),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    connection = None
+    try:
+        wait_for_health(process, port)
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2.0)
+        connection.request(
+            "GET", "/health", headers={"Connection": "keep-alive"}
+        )
+        response = connection.getresponse()
+        assert response.status == 200
+        response.read()
+        # Leave the keep-alive connection open while requesting shutdown.
+        started = time.monotonic()
+        process.terminate()
+        stdout, stderr = process.communicate(timeout=10)
+        elapsed = time.monotonic() - started
+        assert elapsed < 8.0
+        assert process.returncode in (0, -signal.SIGTERM), (
+            f"stdout={stdout}\nstderr={stderr}"
+        )
+        assert "Application shutdown complete" in stdout + stderr
+    finally:
+        if connection is not None:
+            connection.close()
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
 
 
 def test_native_replica_process_is_exclusive_and_stops_cleanly(tmp_path):

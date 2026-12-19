@@ -17,6 +17,9 @@ from server.native.lock import DatabaseLock, DatabaseLockError
 from server.native.replica import ReplicaRuntime, build_replica, create_replica_app
 from server.native.tls import create_server_ssl_context
 
+# Bound graceful shutdown so idle keep-alive clients cannot block restarts.
+GRACEFUL_SHUTDOWN_TIMEOUT = 5
+
 
 def build_parser() -> argparse.ArgumentParser:
     """Create the CLI parser for a native replica process."""
@@ -116,6 +119,7 @@ def main() -> None:
             create_replica_app(runtime, internal_auth=internal_auth),
             host=config.host,
             port=config.port,
+            timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_TIMEOUT,
             **tls_options,
         )
     finally:
