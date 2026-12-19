@@ -137,6 +137,11 @@ is desired, `sdcalctl load-balancer --config cluster.yaml --format haproxy`
 (or `--format caddy`) prints plain load-balancing plumbing over those API
 URLs; it is optional plumbing, not part of consensus or replica failover.
 
+For routine operations (add or replace a host, backup and restore from one
+replica snapshot, rolling upgrade, certificate rotation, `/metrics` monitoring
+and the T17 failure-model table), follow
+[`operations-runbook.md`](operations-runbook.md).
+
 ## 🔐 HTTP endpoint authentication
 
 Replica port `8090` is only reachable on the internal Docker network, but not

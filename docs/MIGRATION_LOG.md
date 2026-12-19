@@ -2332,3 +2332,171 @@ Result: **74 passed**, 0 failed, 0 skipped. Full suite:
 ### Commits
 
 - `test: local deployment validation on windows and linux`
+
+## T19 — Multi-host operations runbook and failure model
+
+Date: 2026-12-19
+Branch: `main`, after T18 (`805e52e`) and the shutdown fix (`d76379a`)
+
+### Changes
+
+- Added `deploy/operations-runbook.md` covering the operations required by
+  T19 for the 5-replica / 3-API native deployment:
+  - preflight (`gen-certs`, `validate`), per-host `up` and `status`;
+  - add/replace a host: stop the old host with `sdcalctl down`, edit the
+    replica's `host`/`data_dir` in `cluster.yaml` while keeping the replica ID,
+    validate, start only the new host with an empty data directory and verify
+    catch-up through `applied_index`;
+  - backup and restore from one replica snapshot: authenticated
+    `POST /snapshot` on a follower, consistent `sqlite3.Connection.backup`
+    of `n4.db`, `PRAGMA integrity_check` and snapshot-row check, stop/restore
+    `n4`, clear WAL/SHM, restart and verify replay of entries committed while
+    it was down;
+  - rolling upgrade with `sdcalctl rolling-restart` per host, including the
+    quorum precheck, follower-before-leader ordering and recovery wait;
+  - certificate rotation: leaf renewal under the existing CA with
+    `generate_replica_certificate(..., overwrite=True)` plus a rolling
+    restart, and planned-downtime full CA rotation (`gen-certs --force`,
+    revalidate, restart of all replicas and APIs, client trust-store update);
+  - monitoring with `GET /metrics` over mTLS plus
+    `X-SDCAL-Internal-Token`, interpretation of every metrics field, T17
+    quiet-window baselines and alerting suggestions;
+  - a failure-model table matching the T17 scenarios and results (what
+    survives/continues vs what stops/degrades, with observed leaders, terms,
+    timeouts, durations and leader-per-term sweeps);
+  - an explicit "Commands not executed in T19" section marking Docker/deploy
+    scripts, Windows, SSH/systemd, network fault injection, probe/render/load
+    balancer helpers, full-cluster restore and API-leaf standalone rotation
+    as blocked or not executed.
+- Linked the runbook from `deploy/manual-deployment.md` in the API entrypoint
+  section.
+- Added `server/tests/test_operations_runbook.py` verifying the required
+  procedure sections, command forms, T17 scenario names, recorded evidence
+  values, absence of PEM private-key/certificate material and the link from
+  the deployment guide.
+- Ops-safety fixes found while executing the runbook in commit `d76379a`:
+  - `server/cmd/sdcald.py` and `server/cmd/sdcal_replica.py` now pass
+    `timeout_graceful_shutdown=5` to uvicorn so idle keep-alive connections
+    cannot block shutdown indefinitely;
+  - `server/native/ctl.py` `SystemRunner.terminate` sends SIGTERM and waits
+    until the process has exited (15 s timeout, polling with Linux `/proc`
+    state check treating zombies as exited and Windows
+    `OpenProcess`/`GetExitCodeProcess`), so a following `up` or
+    `rolling-restart` cannot race the old SQLite lock holder;
+  - added regression tests in `test_sdcalctl.py`, `test_sdcald.py` and
+    `test_native_replica.py`.
+
+### Test-first sequence
+
+- `server/tests/test_operations_runbook.py` failed with a missing
+  `deploy/operations-runbook.md` before the runbook existed; after writing
+  the runbook and link it passed (2 passed).
+- During the real operations fixture, `rolling-restart` and starting a
+  replica after `down` exposed `database is already locked` and unbounded
+  shutdown on idle keep-alive connections. Regression tests for bounded
+  graceful shutdown, waiting for graceful exit and refusing to return from
+  `terminate` while the process is stuck were added in `d76379a` before
+  re-running the fixture successfully.
+
+### Verification
+
+Operations fixture (`/tmp/opencode/t19_ops.py`, work directory
+`/tmp/opencode/t19-ops`):
+
+- Ran initial `gen-certs`, `validate` and `up` for each logical host
+  (`host-a`..`host-e`), `status` and an HTTPS `/v1/commands` write through
+  the API (index 1).
+- Called authenticated `GET /metrics` on `n0` with its client certificate and
+  `X-SDCAL-Internal-Token`; response contained tick/tick_lock_wait/
+  tick_lock_held/rpc_lock_wait/heartbeat_gap histograms plus `term_changes`,
+  `leader_changes`, `term`, `leader_id`, `role`, `transport_errors` and
+  `replica_id`.
+- On follower `n4`: `POST /snapshot` returned `taken: true` with
+  `snapshot_index: 1`; online `sqlite3.Connection.backup` produced
+  `backup/n4-snapshot.db`; verification reported `PRAGMA integrity_check=ok`
+  and snapshot row `(1, 1, 556)`. Wrote two events while `n4` was down
+  (`applied_index` 2 and 3), stopped `n4` with `sdcalctl down`, replaced
+  `n4.db` with the backup, cleared stale WAL/SHM, restarted and verified
+  `n4` reached `applied_index=3 commit_index=3`.
+- Wrote `ops-before-host-move` (index 4), stopped `host-b` (`n1`), edited
+  `n1` to `host-f` with new empty data directory
+  `.../data/n1-new-host`, validated, started only `host-f` and verified
+  `n1` reached `applied_index=4` with `alive=5/5`, `quorum=yes`.
+- Ran `rolling-restart` for all five active hosts (`host-a`, `host-c`,
+  `host-d`, `host-e`, `host-f`), each exit 0 and cluster healthy afterwards.
+- Reissued `n0` leaf certificate under the same CA (CA serial unchanged,
+  leaf serial changed), rolling-restarted `host-a`, verified cluster healthy.
+- Full CA rotation: stopped the three API processes and all five replicas,
+  ran `gen-certs --force`, retained `validate` exit 0, restarted all five
+  hosts and three APIs, wrote `ops-after-ca-rotation` (API response
+  `applied_index: 5`), and verified all five replicas at
+  `applied_index=6 commit_index=6`, `leader=n4 term=5 alive=5/5 quorum=yes`.
+- Evidence log: `/tmp/opencode/t19-ops/evidence.log` ends cleanup `down`
+  commands for all five hosts with exit 0 after printing
+  `ALL T19 OPERATIONS COMMANDS EXECUTED`.
+
+T17 failure-model evidence included in the runbook (from
+`/tmp/opencode/t17-official/summary.json`):
+
+- Four full matrix cells passed: `2-2-1` LAN (`343.9 s`), `2-2-1` WAN
+  (`715.9 s`), `1-1-1-1-1` LAN (`350.7 s`), `1-1-1-1-1` WAN (`717.5 s`);
+  `high-latency` skipped in LAN with `high-latency requires profile wan`.
+- One-leader-per-term monitor sweeps/violations: `1232 / 0`, `1821 / 0`,
+  `1258 / 0`, `1805 / 0`.
+- Timeout probes bounded at `0.551 s` of `0.55 s` LAN and `1.251 s` of
+  `1.25 s` WAN (`TimeoutError`).
+- Packet-loss/high-latency quiet windows recorded zero term changes; one
+  transient local `leader_changes=2`, `term_changes=0` without a second
+  leader. Metrics baselines and scenario outcomes included in the runbook
+  table match the official summary JSON.
+
+Tests:
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -B -m pytest -o addopts="" -q \
+  server/tests/test_operations_runbook.py server/tests/test_sdcalctl.py \
+  server/tests/test_sdcald.py server/tests/test_native_replica.py \
+  server/tests/test_local_validation.py
+```
+
+Result: **44 passed**, 0 failed, 0 skipped. Full suite:
+**500 passed**, 0 failed, 0 skipped, 1 warning (third-party
+Starlette/httpx deprecation).
+
+### Acceptance column
+
+- Operations runbook covers add/replace host, backup/restore from one
+  replica's snapshot, rolling upgrade, certificate rotation, `/metrics`
+  monitoring and failure model matching T17: **verified** in
+  `deploy/operations-runbook.md` and its documentation tests.
+- Every documented safe command was executed once in the real Linux
+  localhost native fixture (`/tmp/opencode/t19-ops/evidence.log`); unsafe or
+  unavailable commands are explicitly listed as not executed/blocked.
+- T17 failure-model table matches the recorded T17 results: **verified**
+  against `/tmp/opencode/t17-official/summary.json`.
+- **Not verified here / blocked:** Windows execution, Docker/Docker Desktop
+  and compose/deploy scripts (`up.sh`, `down.sh`, `stop.sh`, `up-native.sh`,
+  `test-cluster.sh`, Docker-mode `verify_cluster.py`, `--runtime docker`),
+  real multi-machine SSH provisioning, installed systemd units, live
+  `tc netem`/`iptables` fault injection (reused T17 records), full-cluster
+  restore from one backup into all five replicas, standalone API-leaf
+  rotation CLI, `POST /metrics/reset`, and `sdcalctl probe`/`load-balancer`/
+  `render` live output.
+- Data volumes and deployment scripts were not mutated; all fixture
+  processes were cleaned up with `sdcalctl down`.
+
+### Open issues
+
+- Run the operations fixture/runbook on a Windows host and a Docker
+  deployment when available to close those verification gaps.
+- Full-cluster restore from a backup and CA rotation with live clients should
+  be rehearsed in a staging environment before an emergency; the runbook
+  documents them but T19 only executed the single-replica restore and local
+  full CA rotation.
+- There is no standalone CLI helper for rotating a single API leaf
+  certificate; full CA rotation reissues API leaves.
+
+### Commits
+
+- `fix: bound graceful shutdown for safe rolling operations` (`d76379a`)
+- `docs: multi-host operations runbook and failure model`
