@@ -2062,3 +2062,149 @@ warning). Full suite: **479 passed**, 0 failed, 0 skipped.
 ### Commits
 
 - `feat: multi-host API configuration`
+
+## T17 — Linux LAN/WAN validation with latency and partitions
+
+Date: 2026-12-19
+Branch: `main`, after T16 (`87e1960`)
+
+### Changes
+
+- Added `deploy/validate_multihost.py`, a Linux-only harness that builds real
+  host network namespaces under `unshare -Urnm`, a bridge (`sdcal17br`), veth
+  pairs, project-CA mTLS, internal-token authentication and two placements:
+  `2-2-1` (3 hosts, up to 2 replicas per host) and `1-1-1-1-1` (5 hosts, one
+  replica each).
+- The harness runs actual `server.cmd.sdcal_replica` processes inside the
+  namespaces and applies `tc qdisc netem` and `iptables DROP` faults from the
+  root namespace. Each scenario records the executed commands and its own
+  result in the output JSON.
+- Implemented the T17 scenarios: host loss, minority partition, isolated
+  leader, packet loss (1% on every host), WAN high latency (100 ms +/- 50 ms
+  per direction with 1% loss), rolling restart, replica restart from its own
+  SQLite DB, empty-data replacement via `InstallSnapshot`, no duplicate writes
+  after recovery, and a continuous monitor asserting at most one leader per
+  term. A filtered timeout probe checks that dropped packets fail with a
+  connection timeout rather than hanging; this covers the case `SIGSTOP` does
+  not exercise.
+- Quiet windows require a stable leader identity and term in status snapshots
+  and zero `term_changes` metrics. A transient local `leader_id=None` during a
+  failed pre-vote counts in `leader_changes` but does not increment the term;
+  this case is unit-tested and discussed below.
+- Added `server/tests/test_multihost_validation.py` covering topology and
+  placement, namespace/bridge/veth setup, netem/iptables command generation,
+  generated mTLS certificates, scenario selection (high latency is WAN-only),
+  CLI dry-run JSON, leader-per-term monitor, quiet-window transition handling
+  and prerequisite/environment sanitization.
+
+### Test-first sequence
+
+`server/tests/test_multihost_validation.py` covers the pure validation surface
+before the real namespace matrix: plan/commands, certificates, scenario
+filtering and monitoring. The quiet-window regression test was added after
+the first official LAN run failed on `n3 leader_changes=2`; it reproduced a
+non-term pre-vote local leader-view reset and asserted that term churn still
+fails the window.
+
+### Verification
+
+Unit tests:
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -B -m pytest \
+  server/tests/test_multihost_validation.py -q
+```
+
+Result: **9 passed**, 0 failed, 0 skipped.
+
+Official full-duration matrix (5 consecutive 60 s quiet windows, all scenarios,
+run in parallel on the 12-core Linux host):
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -B deploy/validate_multihost.py \
+  --distribution 2-2-1 --profile lan --scenarios all \
+  --workdir /tmp/opencode/t17-official/2-2-1-lan/run \
+  --output /tmp/opencode/t17-official/2-2-1-lan/results.json \
+  --windows 5 --window-seconds 60
+/tmp/opencode/sdcal-venv/bin/python -B deploy/validate_multihost.py \
+  --distribution 2-2-1 --profile wan --scenarios all \
+  --workdir /tmp/opencode/t17-official/2-2-1-wan/run \
+  --output /tmp/opencode/t17-official/2-2-1-wan/results.json \
+  --windows 5 --window-seconds 60
+/tmp/opencode/sdcal-venv/bin/python -B deploy/validate_multihost.py \
+  --distribution 1-1-1-1-1 --profile lan --scenarios all \
+  --workdir /tmp/opencode/t17-official/1-1-1-1-1-lan/run \
+  --output /tmp/opencode/t17-official/1-1-1-1-1-lan/results.json \
+  --windows 5 --window-seconds 60
+/tmp/opencode/sdcal-venv/bin/python -B deploy/validate_multihost.py \
+  --distribution 1-1-1-1-1 --profile wan --scenarios all \
+  --workdir /tmp/opencode/t17-official/1-1-1-1-1-wan/run \
+  --output /tmp/opencode/t17-official/1-1-1-1-1-wan/results.json \
+  --windows 5 --window-seconds 60
+```
+
+All four runs exited 0 with `result: passed`:
+
+| Matrix cell | Total duration | `one-leader-per-term` sweeps / violations | Timeout probe |
+| --- | --- | --- | --- |
+| `2-2-1` LAN | 343.9 s | 1232 / 0 | 0.551 s of 0.55 s, `TimeoutError` |
+| `2-2-1` WAN | 715.9 s | 1821 / 0 | 1.251 s of 1.25 s, `TimeoutError` |
+| `1-1-1-1-1` LAN | 350.7 s | 1258 / 0 | 0.551 s of 0.55 s, `TimeoutError` |
+| `1-1-1-1-1` WAN | 717.5 s | 1805 / 0 | 1.251 s of 1.25 s, `TimeoutError` |
+
+All scenarios passed in every cell; `high-latency` ran in both WAN cells and
+was skipped in LAN with `high-latency requires profile wan`. Notable observed
+transitions (each from a real fault, healed with quorum intact):
+
+| Scenario | `2-2-1` LAN | `2-2-1` WAN | `1-1-1-1-1` LAN | `1-1-1-1-1` WAN |
+| --- | --- | --- | --- | --- |
+| host-loss | host-a `n0,n1` lost; leader `n1` t1 -> `n4` t2 | host-b `n2,n3` lost; leader `n3` t1 -> `n0` t2 | host-a `n0` lost; leader `n0` t1 -> `n1` t2 | host-a `n0` lost; leader `n0` t1 -> `n4` t2 |
+| minority-partition | host-a `n0,n1` isolated; leader remains `n4` | host-b `n2,n3` isolated; leader remains `n0` | host-a `n0` isolated; leader remains `n1` | host-a `n0` isolated; leader remains `n4` |
+| isolated-leader | `n4` isolated; leader `n4` t2 -> `n1` t3 | `n0,n1` isolated; leader `n0` t2 -> `n2` t3 | `n1` isolated; leader `n1` t2 -> `n0` t3 | `n4` isolated; leader `n4` t2 -> `n2` t3 |
+| rolling-restart | passed (9.1 s) | passed (23.3 s) | passed (15.8 s) | passed (24.3 s) |
+| replica-restart | passed (1.6 s) | passed (4.5 s) | passed (1.6 s) | passed (3.2 s) |
+| empty-data-replacement | passed (1.7 s, InstallSnapshot) | passed (6.0 s, InstallSnapshot) | passed (1.8 s, InstallSnapshot) | passed (8.8 s, InstallSnapshot) |
+| no-duplicate-writes | passed (2.0 s) | passed (5.2 s) | passed (2.0 s) | passed (5.3 s) |
+
+Five consecutive 60 s quiet-window results (metrics recorded per window and
+per node; values below are the maxima across all 5 windows and all 5 replicas):
+
+| Matrix cell / scenario | tick p50 max | tick p99 max | heartbeat-gap p50 max | heartbeat-gap p99 max | term changes |
+| --- | --- | --- | --- | --- | --- |
+| `2-2-1` LAN packet-loss (1%) | 14.05 ms | 303.23 ms | 119.23 ms | 489.63 ms | 0 |
+| `2-2-1` WAN packet-loss (1%) | 373.06 ms | 1003.90 ms | 432.79 ms | 1642.40 ms | 0 |
+| `2-2-1` WAN high-latency (100 +/- 50 ms, 1% loss) | 738.79 ms | 1705.54 ms | 816.93 ms | 4627.68 ms | 0 |
+| `1-1-1-1-1` LAN packet-loss (1%) | 15.36 ms | 303.07 ms | 120.12 ms | 628.15 ms | 0 |
+| `1-1-1-1-1` WAN packet-loss (1%) | 385.32 ms | 1003.71 ms | 444.70 ms | 1644.26 ms | 0 |
+| `1-1-1-1-1` WAN high-latency (100 +/- 50 ms, 1% loss) | 764.28 ms | 1713.11 ms | 851.90 ms | 2657.55 ms | 0 |
+
+One WAN high-latency window (`2-2-1`) recorded `leader_changes=2` with
+`term_changes=0`: a follower reset its local `leader_id` during a failed
+pre-vote and restored the same leader, with no new term and no second leader
+status observed. The leader-per-term monitor recorded zero violations in all
+runs, and all result JSON files were scanned to confirm they contain no
+private keys, certificates or internal tokens.
+
+### Acceptance column
+
+- Linux LAN/WAN validation with both distributions, netem loss/latency and
+  iptables partitions: passed, commands and results recorded above.
+- Dropped packets with connection timeouts (not only `SIGSTOP`): passed in
+  minority-partition and isolated-leader probes.
+- 5 consecutive 60 s quiet windows with p50/p99 recorded: passed for packet
+  loss in all four cells and high latency in both WAN cells.
+- At most one leader per term: passed with zero violations across all cells.
+- Data recovery features (rolling/replica restart, empty replacement via
+  InstallSnapshot, no duplicate writes): passed in all four cells.
+- Windows local validation is T18 and was **not** run in T17.
+
+### Open issues
+
+- The harness requires rootless user/network namespace and `tc`/`iptables`
+  privileges; it is intentionally Linux-only and is not run in unit CI.
+- T18 owns Windows/Linux localhost validation; T19 owns the operations runbook
+  and failure-model table derived from these results.
+
+### Commits
+
+- `test: linux lan/wan validation with latency and partitions`
