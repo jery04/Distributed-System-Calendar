@@ -2208,3 +2208,127 @@ private keys, certificates or internal tokens.
 ### Commits
 
 - `test: linux lan/wan validation with latency and partitions`
+
+## T18 — Local deployment validation on Windows and Linux
+
+Date: 2026-12-19
+Branch: `main`, after T17 (`e93efec`)
+
+### Changes
+
+- Added Windows support to the native SQLite database lock in
+  `server/native/lock.py`:
+  - keeps `fcntl.flock` on POSIX and uses `msvcrt.locking(LK_NBLCK/LK_UNLCK)`
+    on a one-byte region when `fcntl` is unavailable;
+  - reports a clear missing-backend error (`requires fcntl or msvcrt`) if
+    neither module exists;
+  - maps Windows lock-busy errors (`EACCES`, `EDEADLK`) to
+    `DatabaseLockError` with the same `database is already locked` message.
+- Added a Windows-safe certificate writer fallback in `server/native/tls.py`:
+  `_write_bytes` uses `os.fchmod` when available and falls back to
+  `os.chmod` when it is absent.
+- Extended `deploy/verify_cluster.py` with `--config cluster.yaml` local
+  verification. The existing Docker verification path is unchanged. Local
+  mode requires `host: localhost`, `bind: 127.0.0.1` and loopback
+  `advertise_url` for 5 replicas and 3 APIs, checks mTLS replica `/health`,
+  `/status` and token-protected `/metrics`, asserts one leader and matching
+  terms/leader IDs, then checks all 3 HTTPS APIs' `/ready` and `/v1/status`
+  with the configured token.
+- Added `deploy/validate_local.py`, a Linux/Windows harness that generates the
+  shared `cluster.yaml` with `host: localhost`, project-CA certificates and
+  secret files, and verifies:
+  - 5 native replicas launched through `sdcalctl up --runtime native`;
+  - a second replica process on the same DB is refused by the SQLite lock;
+  - all replica/API listeners bind loopback only (probed from a non-loopback
+    local IPv4 address when one exists);
+  - 3 HTTPS APIs launched with `--config ... --api-id api-N` serve writes and
+    reads, and all APIs see the same leader;
+  - killing the leader produces a new leader in a higher term with 4/5 alive;
+  - restarting the killed replica from its own DB catches it up as a follower
+    through the new leader's commit index, preserves both events, and passes
+    SQLite `PRAGMA integrity_check`;
+  - `sdcalctl status` reports 5/5 quorum and `verify_cluster.py --config`
+    passes; APIs and replicas are cleaned up.
+- Added `server/tests/test_local_validation.py` covering fake `msvcrt` lock
+  behavior, missing-backend error, `fchmod` fallback, localhost YAML fixture,
+  non-loopback rejection, leader-term extraction and the real integration
+  harness. POSIX permission assertions are guarded on Windows; API/replica
+  ports are checked closed after cleanup.
+
+### Test-first sequence
+
+The non-integration tests for the `msvcrt` branch, TLS fallback, localhost
+fixture and non-loopback rejection passed before the real harness ran. The
+first real Linux integration run failed with
+`timed out waiting for election of a new leader after leader kill`: the
+harness read `status["term"]` from `/v1/status`, but native API status stores
+each replica's term under `replicas[leader_id]["term"]`. Added `_leader_term`
+(reading the nested leader term with top-level fallback), a unit test for it,
+and integration assertions that the initial term is >= 1 and the new term is
+strictly higher; the harness then passed.
+
+### Verification
+
+Real Linux localhost harness (5 replicas + 3 HTTPS APIs, native runtime):
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -B deploy/validate_local.py \
+  --workdir /tmp/opencode/t18-linux/run \
+  --output /tmp/opencode/t18-linux/results.json
+```
+
+Result: **PASSED: Linux local validation** in 4.0 s, `result: passed`,
+`os: Linux`, `python: 3.13.3`. Recorded checks:
+
+| Check | Result |
+| --- | --- |
+| `cluster.yaml` topology | 5 replicas + 3 APIs, all `host: localhost`, `127.0.0.1` binds, loopback `advertise_url` |
+| `sdcalctl validate` | exit 0; warning that one `localhost` host holds 5 replicas (expected for local mode) |
+| 5 replicas healthy | true (mTLS `/health` on all 5) |
+| Second writer refused | exit 2; `raft: database is already locked: .../n0.db.lock` |
+| 5 replicas elect one leader | leader `n1`, term 1, 5/5 alive, quorum available |
+| 3 HTTPS APIs ready | true (`api-1`, `api-2`, `api-3` with `--config`) |
+| Leader kill and election | killed `n1` pid; new leader `n0`, term 2, 4/5 alive, quorum available |
+| Replica restart recovery | restarted `n1` as follower of `n0`, term 2, `last_applied=2 >= target_commit=2`, `PRAGMA integrity_check=ok`; both events visible through all APIs |
+| Loopback-only bind | checked from non-loopback `10.84.4.5`; all 8 connections refused (`ConnectionRefusedError`) |
+| `sdcalctl status` | exit 0, `alive=5/5`, `quorum=yes` |
+| `verify_cluster.py --config` | exit 0; verified 5 mTLS replicas, leader `n0` term 2, 3 APIs and leader agreement |
+| Cleanup | `sdcalctl down` exit 0; no replica or API ports open |
+
+Unit/integration tests:
+
+```bash
+/tmp/opencode/sdcal-venv/bin/python -B -m pytest \
+  server/tests/test_local_validation.py server/tests/test_mtls.py \
+  server/tests/test_sdcalctl.py server/tests/test_deploy_native.py \
+  server/tests/test_cluster_config.py -q
+```
+
+Result: **74 passed**, 0 failed, 0 skipped. Full suite:
+**495 passed**, 0 failed, 0 skipped (one third-party Starlette/httpx warning).
+
+### Acceptance column
+
+- Linux localhost 5 replicas + 3 APIs with second-writer refusal, one leader,
+  kill/restart recovery, `verify_cluster` pass and loopback-only binds:
+  **verified** in the real native harness above.
+- Shared `cluster.yaml` with `host: localhost`: **verified on Linux**;
+  generated fixture and negative non-loopback test cover config validation.
+- Windows support code (`msvcrt` lock branch, `os.chmod` TLS fallback) and
+  Windows-portable tests are implemented, but **Windows actual execution is
+  NOT VERIFIED here** (this environment is Linux; no Windows host / Docker
+  Desktop). The fake-`msvcrt` and no-`fchmod` unit tests validate branch logic
+  only, not the real Windows kernel/API behavior.
+- Docker/Docker Desktop local topology: **not run here**; T18 acceptance allows
+  native processes, which were used on Linux. Docker deployment scripts and
+  data volumes were not touched.
+
+### Open issues
+
+- Run `deploy/validate_local.py` on a Windows host (native Python or Docker
+  Desktop) and record the result to complete the Windows side of T18.
+- T19 still needs the operations runbook and failure-model table.
+
+### Commits
+
+- `test: local deployment validation on windows and linux`

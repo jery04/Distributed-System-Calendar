@@ -363,7 +363,11 @@ def _write_bytes(path: Path, data: bytes, mode: int) -> None:
         str(path), os.O_CREAT | os.O_WRONLY | os.O_TRUNC, mode
     )
     try:
-        os.fchmod(descriptor, mode)
+        fchmod = getattr(os, "fchmod", None)
+        if fchmod is not None:
+            fchmod(descriptor, mode)
+        else:  # pragma: no cover - exercised by unit tests and Windows
+            os.chmod(str(path), mode)
         view = memoryview(data)
         while view:
             written = os.write(descriptor, view)
