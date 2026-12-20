@@ -87,6 +87,18 @@ function authHeaders(token: string): HeadersInit {
   return { Authorization: `Bearer ${token.trim()}` };
 }
 
+export async function registerDeviceKey(token: string, keyId: string, publicKey: string): Promise<void> {
+  const response = await fetch(`${API_BASE}/v1/keys`, {
+    method: "POST",
+    headers: { ...authHeaders(token), "Content-Type": "application/json" },
+    body: JSON.stringify({ key_id: keyId, public_key: publicKey })
+  });
+  if (!response.ok) {
+    const data = await readJson(response) as { detail?: { reason?: string } } | undefined;
+    throw new Error(data?.detail?.reason ?? `No se pudo registrar la clave del dispositivo (HTTP ${response.status}).`);
+  }
+}
+
 export async function applyCommand(command: Envelope, token: string): Promise<CommandResponse> {
   const response = await fetch(`${API_BASE}/v1/commands`, {
     method: "POST",

@@ -27,3 +27,6 @@ node_modules/
 # Local wheel cache used to build the container images offline
 /deploy/wheelhouse/*
 !/deploy/wheelhouse/.gitkeep
+
+# Generated deployment secrets (data encryption key); back up out of band
+/deploy/.secrets/

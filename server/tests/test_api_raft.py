@@ -27,6 +27,11 @@ class FakeCluster:
             self.accounts[command["user_id"]] = {
                 "password_salt": command["password_salt"],
                 "password_hash": command["password_hash"],
+                **(
+                    {"password_kdf": command["password_kdf"]}
+                    if "password_kdf" in command
+                    else {}
+                ),
             }
             return {
                 "code": 200,

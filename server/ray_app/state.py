@@ -47,6 +47,12 @@ class CalendarState:
         """Return the registered account credential records."""
         return self.fsm.accounts_snapshot()
 
+    def device_keys_snapshot(
+        self, user_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Return registered Ed25519 device public keys."""
+        return self.fsm.device_keys_snapshot(user_id)
+
     def restore(self, data: bytes) -> None:
         """Replace the current state with the supplied snapshot."""
         self.fsm = CalendarFSM.from_snapshot(

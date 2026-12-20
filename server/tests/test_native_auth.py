@@ -70,12 +70,14 @@ class AuthReplica:
 
 
 PROTECTED_REQUESTS = [
+    ("GET", "/status", None),
     ("GET", "/metrics", None),
     ("POST", "/metrics/reset", None),
     ("POST", "/propose", {"msg_id": "m1"}),
     ("POST", "/snapshot", None),
     ("GET", "/state", None),
     ("GET", "/accounts", None),
+    ("GET", "/keys", None),
     ("GET", "/sync", None),
 ]
 
@@ -189,9 +191,12 @@ def test_non_ascii_internal_token_is_rejected_without_a_server_error():
     assert response.status_code == 403
 
 
-def test_public_health_and_status_do_not_require_the_token():
-    """Verify probes and cluster discovery remain reachable."""
+def test_public_health_does_not_require_the_token_but_status_does():
+    """Verify only the minimal liveness probe remains unauthenticated."""
     auth = resolve_internal_auth(environ={"SDCAL_INTERNAL_TOKEN": TOKEN})
     with make_client(auth) as client:
         assert client.get("/health").status_code == 200
-        assert client.get("/status").status_code == 200
+        assert client.get("/status").status_code == 401
+        assert client.get(
+            "/status", headers={INTERNAL_TOKEN_HEADER: TOKEN}
+        ).status_code == 200

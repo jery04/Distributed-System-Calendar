@@ -2500,3 +2500,82 @@ Starlette/httpx deprecation).
 
 - `fix: bound graceful shutdown for safe rolling operations` (`d76379a`)
 - `docs: multi-host operations runbook and failure model`
+
+## T20 — Security hardening and encryption at rest
+
+Date: 2026-12-20
+Branch: `main` at `4e9a040` plus uncommitted security changes
+
+### Scope
+
+- **Encryption at rest.** Added `pkg/security.py` with AES-256-GCM
+  (`SDCE1` binary prefix, `enc:v1:` text prefix), random 96-bit nonces,
+  per-context AAD, strict 32-byte key validation and atomic owner-only
+  (`0600`) key-file creation. Raft SQLite storage encrypts log commands and
+  snapshot blobs, enables `secure_delete`, rejects tampered ciphertext and
+  still reads legacy plaintext rows/snapshots (rewritten encrypted on the
+  next write). The Python `client/outbox.py` encrypts pending command
+  payloads, stored errors, remote events and attendance with the same
+  helper and migrates legacy plaintext rows on read.
+- **Key configuration.** Keys are resolved from `SDCAL_DATA_ENCRYPTION_KEY`
+  or `SDCAL_DATA_ENCRYPTION_KEY_FILE`; otherwise a `<db>.key` file is
+  auto-provisioned beside the database. `deploy/up-native.sh` generates a
+  shared key at `deploy/.secrets/data-encryption.key` (gitignored, mode
+  `0600`) and mounts it read-only into every replica via
+  `SDCAL_DATA_ENCRYPTION_KEY_FILE`. Documentation covers backing up the key
+  with the database and the absence of automatic key rotation.
+- **Ed25519 device keys and signatures.** `REGISTER_DEVICE_KEY` is a
+  deterministic replicated FSM command (validated `did:<user>:<pubkey12>`
+  binding, key-id collision checks, idempotent repeats), exposed as
+  authenticated `POST /v1/keys`, replicated through the replica `/keys`
+  endpoint and included in FSM snapshots/restore. The API verifies command
+  signatures once a user has a registered key, rejects unregistered `did:`
+  keys and supports `SDCAL_REQUIRE_SIGNATURES=1` for strict mode. The UI
+  registers its local device key before draining the outbox.
+- **Transport and API hardening.** `sdcald` now defaults to `127.0.0.1` and
+  refuses plain HTTP on non-loopback binds unless TLS is configured or
+  `SDCAL_ALLOW_INSECURE_HTTP=1` is explicitly set (the Docker reference
+  deployment opts in on its private network). Replica `/status` now requires
+  the internal token; only `/health` is public. `deploy/verify_cluster.py`
+  and `deploy/validate_local.py` send the token. API/replica responses add
+  security headers (nosniff, frame deny, no-referrer, no-store, permissions
+  policy, HSTS over HTTPS), interactive docs/OpenAPI are disabled, request
+  bodies are bounded (`SDCAL_MAX_REQUEST_BYTES=65536`,
+  `SDCAL_REPLICA_MAX_REQUEST_BYTES=8 MiB`) and oversized requests return 413.
+  `cluster.yaml` secrets are installed into API process memory instead of
+  `os.environ`. `sdcalctl validate` no longer requires the CA private key at
+  runtime. The auth rate limiter now evicts the oldest bucket instead of
+  clearing all counters at the 10,000-key cap.
+- **Password KDF.** New passwords use scrypt (N=2^14, r=8, p=1) with a
+  `password_kdf` marker; legacy PBKDF2-SHA256 accounts still verify and the
+  missing-account timing equalization uses the same scrypt work.
+- **Documentation.** Updated `deploy/manual-deployment.md` and
+  `deploy/operations-runbook.md` for endpoint authentication, hardening
+  defaults, encryption keys, backup/restore key handling and CA-key
+  distribution.
+
+### Test-first sequence
+
+- Added `server/tests/test_encryption.py` covering authenticated encryption,
+  key permissions, Raft log/snapshot at-rest encryption, legacy plaintext
+  migration, tamper rejection and outbox encryption/migration.
+- Added `server/tests/test_security_hardening.py` covering bounded rate
+  limiter eviction, security headers and disabled docs, 413 payload limits,
+  scrypt/legacy password verification, plain-HTTP validation and defaults,
+  device-key registration/signature enforcement/strict mode and snapshot
+  round-trip.
+- Updated authentication, replica-auth, native-replica, `sdcald`,
+  API/cluster and deployment tests for the new defaults, `/status` token,
+  `/keys` surface, device-key UI docs and Docker data-key wiring.
+- Full suite passed after the final documentation and build updates:
+  **520 passed**, 0 failed, 0 skipped (1 third-party Starlette/httpx
+  deprecation warning). `cd ui && npm run build` succeeded and `ui/dist/` was
+  rebuilt.
+
+### Not executed here
+
+- Docker build/run and `deploy/up-native.sh` against real containers were not
+  run; only the script behaviour was exercised with the fake Docker/curl
+  fixture. The multi-host local validation fixture (`validate_local.py` /
+  `validate_multihost.py`) and chaos scripts were not re-run. Data volumes
+  and real data were not touched.

@@ -14,6 +14,10 @@ from server.ray_app.consensus.messages import AppendEntries
 from server.ray_app.consensus.node import NotLeaderError
 from server.ray_app.consensus.transport import TransportError
 from server.ray_app.logging_config import get_logger
+from server.ray_app.http_security import (
+    SecurityMiddleware,
+    max_request_bytes_from_environment,
+)
 from server.ray_app.raft_actor import RaftReplica
 
 from .auth import (
@@ -29,6 +33,10 @@ from .transport import transport_from_environment
 
 MAX_ROUNDS = 8
 MAX_SEND_WORKERS = 8
+MAX_REPLICA_REQUEST_BYTES = max_request_bytes_from_environment(
+    default=8 * 1024 * 1024,
+    env_name="SDCAL_REPLICA_MAX_REQUEST_BYTES",
+)
 
 
 class ReplicaRuntime:
@@ -171,6 +179,16 @@ class ReplicaRuntime:
         """Return the registered account credentials while holding the lock."""
         with self._lock:
             return self.replica.accounts_snapshot()
+
+    def device_keys_snapshot(
+        self, user_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Return registered Ed25519 device public keys under the lock."""
+        with self._lock:
+            method = getattr(self.replica, "device_keys_snapshot", None)
+            if not callable(method):
+                return {}
+            return method(user_id)
 
     def sync(
         self,
@@ -396,7 +414,16 @@ def create_replica_app(
         finally:
             runtime.close()
 
-    app = FastAPI(title="SD Calendario replica", lifespan=lifespan)
+    app = FastAPI(
+        title="SD Calendario replica",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+    app.add_middleware(
+        SecurityMiddleware, max_body_bytes=MAX_REPLICA_REQUEST_BYTES
+    )
 
     @app.get("/health")
     def health() -> Dict[str, str]:
@@ -404,8 +431,8 @@ def create_replica_app(
         return {"status": "ok", "replica_id": runtime.replica_id}
 
     @app.get("/status")
-    def status() -> Dict[str, Any]:
-        """Return the replica's current Raft status."""
+    def status(_: None = Depends(require_internal_token)) -> Dict[str, Any]:
+        """Return the replica's current Raft status to trusted callers."""
         return runtime.status()
 
     @app.get("/metrics")
@@ -483,6 +510,14 @@ def create_replica_app(
     ) -> Dict[str, Dict[str, str]]:
         """Return the registered account credential records."""
         return runtime.accounts_snapshot()
+
+    @app.get("/keys")
+    def device_keys(
+        user_id: Optional[str] = None,
+        _: None = Depends(require_internal_token),
+    ) -> Dict[str, Any]:
+        """Return registered Ed25519 device public keys."""
+        return runtime.device_keys_snapshot(user_id)
 
     @app.get("/sync")
     def sync(

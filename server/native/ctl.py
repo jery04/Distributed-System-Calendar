@@ -25,7 +25,6 @@ from .config import (
     ClusterConfig,
     ReplicaSpec,
 )
-from .tls import ca_key_path
 
 DEFAULT_RUNTIME = "docker"
 DEFAULT_IMAGE = "sdcal-native:local"
@@ -189,8 +188,6 @@ def validate_cluster(cluster: ClusterConfig) -> List[str]:
         )
 
     _validate_certificate(cluster.tls_ca_file, "CA certificate")
-    ca_key = ca_key_path(cluster.tls_ca_file)
-    _require_file(ca_key, "CA private key")
     _validate_secret_file(cluster.internal_token_file, "internal token file")
     _validate_api_tokens(cluster.api_tokens_file)
     _validate_secret_file(cluster.auth_secret_file, "auth secret file")

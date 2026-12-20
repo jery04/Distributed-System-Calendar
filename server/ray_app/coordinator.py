@@ -38,6 +38,12 @@ class CoordinatorState:
         """Return the registered account credential records."""
         return self.fsm.accounts_snapshot()
 
+    def device_keys_snapshot(
+        self, user_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Return registered Ed25519 device public keys."""
+        return self.fsm.device_keys_snapshot(user_id)
+
     def availability(
         self,
         users: Optional[List[str]] = None,

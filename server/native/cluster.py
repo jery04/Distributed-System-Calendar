@@ -338,6 +338,12 @@ class NativeRaftCluster:
         """Return the registered account credentials from the leader."""
         return self.call_leader("accounts_snapshot")
 
+    def device_keys_snapshot(
+        self, user_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Return registered Ed25519 device public keys from the leader."""
+        return self.call_leader("device_keys_snapshot", user_id)
+
     def availability(
         self,
         users: Optional[List[str]] = None,
@@ -466,6 +472,12 @@ class NativeRaftCluster:
             )
         if method == "accounts_snapshot":
             return self._request(leader_id, "GET", "/accounts")
+        if method == "device_keys_snapshot":
+            user_id = args[0] if args else None
+            path = "/keys"
+            if user_id is not None:
+                path += "?" + urllib.parse.urlencode({"user_id": str(user_id)})
+            return self._request(leader_id, "GET", path)
         if method == "sync":
             since = args[0] if len(args) > 0 else 0
             limit = args[1] if len(args) > 1 else 100

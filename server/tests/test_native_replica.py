@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 
 from server.native.config import build_config, config_from_args
 from server.native.lock import DatabaseLock, DatabaseLockError
-from server.native.auth import InternalAuth
+from server.native.auth import INTERNAL_TOKEN_HEADER, InternalAuth
 from server.native.replica import ReplicaRuntime, create_replica_app
 from server.native.transport import NativeTransport
 from server.ray_app.consensus.codec import decode, encode
@@ -362,7 +362,15 @@ def test_native_replica_process_is_exclusive_and_stops_cleanly(tmp_path):
         health = httpx.get(f"http://127.0.0.1:{port}/health", timeout=2.0)
         assert health.json() == {"status": "ok", "replica_id": "n0"}
 
-        status = httpx.get(f"http://127.0.0.1:{port}/status", timeout=2.0).json()
+        status = httpx.get(
+            f"http://127.0.0.1:{port}/status",
+            headers={
+                INTERNAL_TOKEN_HEADER: (
+                    "test-replica-internal-token-that-is-long"
+                )
+            },
+            timeout=2.0,
+        ).json()
         assert status["node_id"] == "n0"
         assert "ray_node_id" not in status
 

@@ -82,3 +82,7 @@ export function toHex(bytes: Uint8Array): string {
 export function keyIdFor(user: string): string {
   return ensureDeviceKeys(user)[user].keyId;
 }
+
+export function devicePublicKeyFor(user: string): string {
+  return ensureDeviceKeys(user)[user].publicKey;
+}

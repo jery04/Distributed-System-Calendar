@@ -72,7 +72,7 @@ def test_default_runtime_wires_the_native_cluster(monkeypatch):
     assert isinstance(cluster, NativeRaftCluster)
     assert cluster.urls == peers
     assert cluster.node_ids == ["n0", "n1", "n2"]
-    assert captured["host"] == "0.0.0.0"
+    assert captured["host"] == "127.0.0.1"
     assert captured["port"] == 8099
     assert captured["timeout_graceful_shutdown"] == 5
 

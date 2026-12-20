@@ -85,6 +85,7 @@ def _script_env(bin_dir: Path, **overrides: str) -> dict:
         "SDCAL_AUTH_SECRET": "s" * 48,
         "SDCAL_INTERNAL_TOKEN": "t" * 48,
         "SDCAL_API_TOKENS": json.dumps({"alice": "a" * 40}),
+        "SDCAL_SECRETS_DIR": str(bin_dir.parent / "secrets"),
         "SDCAL_SKIP_BUILD": "0",
     }
     env.update(overrides)
@@ -128,13 +129,14 @@ def test_manual_documents_public_and_protected_http_endpoints():
     public_row = next(
         row for row in rows if "`GET /health`" in row
     )
-    assert "`GET /status`" in public_row
+    assert "`GET /status`" not in public_row
     assert "public" in public_row.lower()
 
     protected_row = next(
         row for row in rows if "`POST /message`" in row
     )
     for endpoint in (
+        "GET /status",
         "GET /metrics",
         "POST /metrics/reset",
         "POST /message",
@@ -142,6 +144,7 @@ def test_manual_documents_public_and_protected_http_endpoints():
         "POST /snapshot",
         "GET /state",
         "GET /accounts",
+        "GET /keys",
         "GET /sync",
     ):
         assert f"`{endpoint}`" in protected_row, endpoint
@@ -163,6 +166,7 @@ def test_manual_documents_public_and_protected_http_endpoints():
     for path in (
         "GET /v1/auth/me",
         "POST /v1/users/validate",
+        "POST /v1/keys",
         "POST /v1/commands",
         "POST /v1/command",
         "GET /v1/status",
@@ -288,9 +292,12 @@ def test_up_native_provisions_five_replicas_and_three_apis_without_ray(
         assert _joined_options(command, "--network") == ["sdcal"]
         assert "-p" not in command
         assert "--publish" not in command
-        assert _joined_options(command, "-v") == [
-            f"sdcal-data-{index}:/app/data"
-        ]
+        volumes = _joined_options(command, "-v")
+        assert f"sdcal-data-{index}:/app/data" in volumes
+        assert any(
+            volume.endswith(":/run/secrets/data-encryption.key:ro")
+            for volume in volumes
+        )
         env = {
             value.split("=", 1)[0]: value.split("=", 1)[1]
             for value in _joined_options(command, "-e")
@@ -302,7 +309,14 @@ def test_up_native_provisions_five_replicas_and_three_apis_without_ray(
         assert env["SDCAL_REPLICA_DATA_DIR"] == "/app/data/raft"
         assert env["SDCAL_REPLICA_PEERS"] == peers_json
         assert env["SDCAL_INTERNAL_TOKEN"] == "t" * 48
+        assert env["SDCAL_DATA_ENCRYPTION_KEY_FILE"] == (
+            "/run/secrets/data-encryption.key"
+        )
         assert command[-1] == "sdcal-native:local-replica"
+
+    key_file = bin_dir.parent / "secrets" / "data-encryption.key"
+    assert key_file.exists()
+    assert stat.S_IMODE(key_file.stat().st_mode) & 0o077 == 0
 
     for index in range(1, 4):
         command = by_name[f"sdcal-api-{index}"]
@@ -318,6 +332,7 @@ def test_up_native_provisions_five_replicas_and_three_apis_without_ray(
         assert env["SDCAL_INTERNAL_TOKEN"] == "t" * 48
         assert env["SDCAL_AUTH_SECRET"] == "s" * 48
         assert env["SDCAL_API_TOKENS"] == json.dumps({"alice": "a" * 40})
+        assert env["SDCAL_ALLOW_INSECURE_HTTP"] == "1"
         assert command[-1] == "sdcal-native:local-api"
 
     flat = [" ".join(command) for command in commands]

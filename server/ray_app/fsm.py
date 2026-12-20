@@ -103,6 +103,7 @@ class CalendarFSM:
     def __init__(self) -> None:
         """Initialize the instance and its required state."""
         self.accounts: Dict[str, Dict[str, str]] = {}
+        self.device_keys: Dict[str, Dict[str, str]] = {}
         self.events: Dict[str, Dict[str, Any]] = {}
         self.attendance: Dict[str, Dict[str, str]] = {}
         self.counters: Dict[str, Dict[str, Any]] = {}
@@ -116,6 +117,8 @@ class CalendarFSM:
         """Apply a command and return its result."""
         if data.get("internal_type") == "REGISTER_ACCOUNT":
             return self._register_account(data)
+        if data.get("internal_type") == "REGISTER_DEVICE_KEY":
+            return self._register_device_key(data)
 
         envelope = Envelope.from_dict(data)
         envelope.validate()
@@ -204,6 +207,7 @@ class CalendarFSM:
         user_id = command.get("user_id")
         password_salt = command.get("password_salt")
         password_hash = command.get("password_hash")
+        password_kdf = command.get("password_kdf", "pbkdf2-sha256")
         if (
             not isinstance(user_id, str)
             or user_id in RESERVED_USER_IDS
@@ -212,6 +216,7 @@ class CalendarFSM:
             or re.fullmatch(r"[0-9a-f]{32}", password_salt) is None
             or not isinstance(password_hash, str)
             or re.fullmatch(r"[0-9a-f]{64}", password_hash) is None
+            or password_kdf not in ("pbkdf2-sha256", "scrypt")
         ):
             return {
                 "code": 422,
@@ -227,16 +232,94 @@ class CalendarFSM:
                 "result": {"reason": "user_id_taken"},
             }
 
-        self.accounts[user_id] = {
+        account = {
             "password_salt": password_salt,
             "password_hash": password_hash,
         }
+        if password_kdf != "pbkdf2-sha256":
+            account["password_kdf"] = password_kdf
+        self.accounts[user_id] = account
         self.applied_index += 1
         result = {"ok": True, "user_id": user_id}
         self._append_history(
             {
                 "index": self.applied_index,
                 "msg_id": f"register:{user_id}",
+                "command": copy.deepcopy(command),
+                "result": copy.deepcopy(result),
+            }
+        )
+        return {
+            "code": 200,
+            "deduplicated": False,
+            "applied_index": self.applied_index,
+            "result": result,
+        }
+
+    def _register_device_key(self, command: Dict[str, Any]) -> Dict[str, Any]:
+        """Register one user's Ed25519 device public key deterministically."""
+        user_id = command.get("user_id")
+        key_id = command.get("key_id")
+        public_key = command.get("public_key")
+        binding = (
+            re.fullmatch(r"did:([a-z0-9][a-z0-9_.-]{2,31}):([0-9a-f]{12})", key_id)
+            if isinstance(key_id, str)
+            else None
+        )
+        if (
+            not isinstance(user_id, str)
+            or user_id in RESERVED_USER_IDS
+            or re.fullmatch(r"[a-z0-9][a-z0-9_.-]{2,31}", user_id) is None
+            or binding is None
+            or binding.group(1) != user_id
+            or not isinstance(public_key, str)
+            or re.fullmatch(r"[0-9a-f]{64}", public_key) is None
+            or binding.group(2) != public_key[:12]
+        ):
+            return {
+                "code": 422,
+                "deduplicated": False,
+                "applied_index": self.applied_index,
+                "result": {"reason": "invalid_device_key"},
+            }
+        for other_user, keys in self.device_keys.items():
+            if other_user == user_id:
+                continue
+            for other_public in keys.values():
+                if other_public == public_key:
+                    return {
+                        "code": 422,
+                        "deduplicated": False,
+                        "applied_index": self.applied_index,
+                        "result": {"reason": "invalid_device_key"},
+                    }
+        existing = self.device_keys.get(user_id, {}).get(key_id)
+        if existing is not None:
+            if existing == public_key:
+                return {
+                    "code": 200,
+                    "deduplicated": True,
+                    "applied_index": self.applied_index,
+                    "result": {
+                        "ok": True,
+                        "user_id": user_id,
+                        "key_id": key_id,
+                    },
+                }
+            return {
+                "code": 409,
+                "deduplicated": False,
+                "applied_index": self.applied_index,
+                "result": {"reason": "key_id_taken"},
+            }
+
+        self.device_keys.setdefault(user_id, {})[key_id] = public_key
+        self.applied_index += 1
+        result = {"ok": True, "user_id": user_id, "key_id": key_id}
+        self._append_history(
+            {
+                "index": self.applied_index,
+                "msg_id": f"device-key:{user_id}:{key_id}",
                 "command": copy.deepcopy(command),
                 "result": copy.deepcopy(result),
             }
@@ -1101,6 +1184,7 @@ class CalendarFSM:
         """Serialize the state machine for replication."""
         snapshot = {
             "accounts": copy.deepcopy(self.accounts),
+            "device_keys": copy.deepcopy(self.device_keys),
             "events": copy.deepcopy(self.events),
             "attendance": copy.deepcopy(self.attendance),
             "counters": copy.deepcopy(self.counters),
@@ -1128,11 +1212,23 @@ class CalendarFSM:
         """Return the registered account credential records."""
         return copy.deepcopy(self.accounts)
 
+    def device_keys_snapshot(
+        self, user_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Return registered device public keys, optionally for one user."""
+        if user_id is not None:
+            return copy.deepcopy(self.device_keys.get(user_id, {}))
+        return copy.deepcopy(self.device_keys)
+
     @classmethod
     def from_snapshot(cls, snapshot: Dict[str, Any]) -> "CalendarFSM":
         """Restore a calendar state machine from its serialized snapshot."""
         fsm = cls()
         fsm.accounts = copy.deepcopy(snapshot.get("accounts", {}))
+        stored_keys = snapshot.get("device_keys", {})
+        fsm.device_keys = (
+            copy.deepcopy(stored_keys) if isinstance(stored_keys, dict) else {}
+        )
         fsm.events = copy.deepcopy(snapshot.get("events", {}))
         fsm.attendance = copy.deepcopy(snapshot.get("attendance", {}))
         fsm.counters = copy.deepcopy(snapshot.get("counters", {}))

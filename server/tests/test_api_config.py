@@ -210,10 +210,10 @@ def test_sdcald_from_cluster_config_serves_selected_api_and_restores_env(
     )
     assert attached.ssl_context is not None
     env = captured["env"]
-    assert env["SDCAL_AUTH_SECRET"] == "s" * 48
-    assert json.loads(env["SDCAL_API_TOKENS"]) == {"alice": "a" * 40}
+    assert env["SDCAL_AUTH_SECRET"] == "sentinel-SDCAL_AUTH_SECRET"
+    assert env["SDCAL_API_TOKENS"] == "sentinel-SDCAL_API_TOKENS"
     assert env["SDCAL_INTERNAL_TOKEN"] == (
-        "api-internal-token-at-least-32-characters"
+        "sentinel-SDCAL_INTERNAL_TOKEN"
     )
     assert os.environ["SDCAL_AUTH_SECRET"] == "sentinel-SDCAL_AUTH_SECRET"
     assert os.environ["SDCAL_API_TOKENS"] == "sentinel-SDCAL_API_TOKENS"

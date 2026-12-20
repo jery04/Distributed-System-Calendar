@@ -9,17 +9,19 @@ def test_verify_password_hashes_missing_accounts_to_avoid_user_enumeration(
 ):
     """Verify that verify password hashes missing accounts to avoid user enumeration."""
     calls = []
-    real_pbkdf2 = hashlib.pbkdf2_hmac
+    real_scrypt = hashlib.scrypt
 
-    def spy(name, password, salt, iterations):
+    def spy(password, salt, **kwargs):
         """Record calls to the password-hashing function."""
-        calls.append((name, iterations))
-        return real_pbkdf2(name, password, salt, iterations)
+        calls.append((len(password), kwargs.get("n"), kwargs.get("dklen")))
+        return real_scrypt(password, salt=salt, **kwargs)
 
-    monkeypatch.setattr(auth.hashlib, "pbkdf2_hmac", spy)
+    monkeypatch.setattr(auth.hashlib, "scrypt", spy)
 
     assert auth.verify_password("secure password", None) is False
-    assert calls == [("sha256", auth.PASSWORD_ITERATIONS)]
+    assert calls == [
+        (15, auth.PASSWORD_SCRYPT_N, auth.PASSWORD_HASH_BYTES)
+    ]
 
 
 def test_verify_password_rejects_a_missing_password_without_hashing():

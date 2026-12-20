@@ -1,7 +1,16 @@
 """Persists pending client commands and reconciles them with server synchronization responses."""
 import json
 import sqlite3
+from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional
+
+from pkg.security import (
+    decrypt_text,
+    encrypt_text,
+    generate_key,
+    key_from_environment,
+    load_or_create_key_file,
+)
 
 # Status codes that describe a command the server will keep rejecting: the
 # payload or the identity is wrong, so retrying it cannot help.
@@ -11,8 +20,27 @@ PERMANENT_REJECTION_CODES = frozenset({400, 403, 404, 410, 422})
 class Outbox:
     """Durable command outbox and sync inbox for an offline-first client."""
 
-    def __init__(self, path: str = "outbox.db") -> None:
+    def __init__(
+        self,
+        path: str = "outbox.db",
+        encryption_key: Optional[bytes] = None,
+        key_file: Optional[Path] = None,
+    ) -> None:
         """Initialize the instance and its required state."""
+        if encryption_key is None:
+            encryption_key = key_from_environment()
+        if encryption_key is None:
+            if str(path) == ":memory:":
+                encryption_key = generate_key()
+            else:
+                encryption_key = load_or_create_key_file(
+                    key_file or Path(str(path) + ".key")
+                )
+        if not isinstance(encryption_key, (bytes, bytearray)) or len(
+            encryption_key
+        ) != 32:
+            raise ValueError("outbox encryption key must be 32 bytes")
+        self._key = bytes(encryption_key)
         self.connection = sqlite3.connect(path)
         self.connection.execute(
             """
@@ -55,7 +83,7 @@ class Outbox:
             "SELECT payload FROM outbox WHERE msg_id=?", (command["msg_id"],)
         ).fetchone()
         if row is not None:
-            if row[0] != encoded:
+            if self._open_text(row[0], "outbox-payload") != encoded:
                 raise ValueError("outbox msg_id is already used by another command")
             return
         self.connection.execute(
@@ -67,7 +95,7 @@ class Outbox:
                 command["msg_id"],
                 command["uid"],
                 command["sequence"],
-                encoded,
+                self._seal_text(encoded, "outbox-payload"),
             ),
         )
         self.connection.commit()
@@ -80,7 +108,7 @@ class Outbox:
         ).fetchall()
         items = []
         for row in rows:
-            command = json.loads(row[3])
+            command = json.loads(self._open_text(row[3], "outbox-payload"))
             self._validate_command(command)
             items.append(
                 {
@@ -145,7 +173,10 @@ class Outbox:
             "UPDATE outbox SET state='CONFLICT', last_error=? "
             "WHERE msg_id=? AND state='PENDING'",
             (
-                self._encode({"command_error": response}),
+                self._seal_text(
+                    self._encode({"command_error": response}),
+                    "outbox-error",
+                ),
                 msg_id,
             ),
         )
@@ -159,7 +190,10 @@ class Outbox:
             "UPDATE outbox SET state='REJECTED', last_error=? "
             "WHERE msg_id=? AND state='PENDING'",
             (
-                self._encode({"command_error": response}),
+                self._seal_text(
+                    self._encode({"command_error": response}),
+                    "outbox-error",
+                ),
                 msg_id,
             ),
         )
@@ -178,9 +212,15 @@ class Outbox:
                 "msg_id": row[0],
                 "uid": row[1],
                 "sequence": row[2],
-                "command": json.loads(row[3]),
+                "command": json.loads(
+                    self._open_text(row[3], "outbox-payload")
+                ),
                 "attempts": row[4],
-                "error": json.loads(row[5]) if row[5] else None,
+                "error": (
+                    json.loads(self._open_text(row[5], "outbox-error"))
+                    if row[5]
+                    else None
+                ),
             }
             for row in rows
         ]
@@ -196,9 +236,15 @@ class Outbox:
                 "msg_id": row[0],
                 "uid": row[1],
                 "sequence": row[2],
-                "command": json.loads(row[3]),
+                "command": json.loads(
+                    self._open_text(row[3], "outbox-payload")
+                ),
                 "attempts": row[4],
-                "error": json.loads(row[5]) if row[5] else None,
+                "error": (
+                    json.loads(self._open_text(row[5], "outbox-error"))
+                    if row[5]
+                    else None
+                ),
             }
             for row in rows
         ]
@@ -272,8 +318,13 @@ class Outbox:
                         """,
                         (
                             event["uid"],
-                            self._encode(event),
-                            self._encode(entry.get("attendance", {})),
+                            self._seal_text(
+                                self._encode(event), "outbox-event"
+                            ),
+                            self._seal_text(
+                                self._encode(entry.get("attendance", {})),
+                                "outbox-attendance",
+                            ),
                         ),
                     )
             if snapshot is not None:
@@ -291,8 +342,13 @@ class Outbox:
                         """,
                         (
                             uid,
-                            self._encode(event),
-                            self._encode(attendance.get(uid, {})),
+                            self._seal_text(
+                                self._encode(event), "outbox-event"
+                            ),
+                            self._seal_text(
+                                self._encode(attendance.get(uid, {})),
+                                "outbox-attendance",
+                            ),
                         ),
                     )
             self.connection.execute(
@@ -316,14 +372,30 @@ class Outbox:
             "SELECT value FROM sync_state WHERE key='as_of'"
         ).fetchone()
         return {
-            "events": {row[0]: json.loads(row[1]) for row in rows},
-            "attendance": {row[0]: json.loads(row[2]) for row in rows},
+            "events": {
+                row[0]: json.loads(self._open_text(row[1], "outbox-event"))
+                for row in rows
+            },
+            "attendance": {
+                row[0]: json.loads(
+                    self._open_text(row[2], "outbox-attendance")
+                )
+                for row in rows
+            },
             "applied_index": int(as_of[0]) if as_of else 0,
         }
 
     def close(self) -> None:
         """Close the resources owned by this instance."""
         self.connection.close()
+
+    def _seal_text(self, value: str, purpose: str) -> str:
+        """Encrypt one text column with a purpose-specific associated tag."""
+        return encrypt_text(self._key, value, aad=purpose.encode("ascii"))
+
+    def _open_text(self, value: str, purpose: str) -> str:
+        """Decrypt one text column, accepting legacy plaintext rows."""
+        return decrypt_text(self._key, value, aad=purpose.encode("ascii"))
 
     @staticmethod
     def _encode(value: Dict[str, Any]) -> str:

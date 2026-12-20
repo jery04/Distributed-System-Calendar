@@ -8,9 +8,9 @@ import type { CalendarShare, CalendarSharePermission, CustomCalendar, MaskedShar
 import { EventDetailModal } from "./components/EventDetailModal";
 import { DistributedInspector } from "./components/DistributedInspector";
 import { ulid } from "./lib/canonical";
-import { ensureDeviceKeys, keyIdFor, signEnvelope } from "./lib/crypto";
+import { devicePublicKeyFor, ensureDeviceKeys, keyIdFor, signEnvelope } from "./lib/crypto";
 import { getCursor, getOutbox, advanceCursor, enqueue, updateOutbox } from "./lib/outbox";
-import { applyCommand, availability, getStatus, sync as syncServer, validateSession, validateUser } from "./lib/api";
+import { applyCommand, availability, getStatus, registerDeviceKey, sync as syncServer, validateSession, validateUser } from "./lib/api";
 import { isEventCalendarVisible, isEventVisibleToUser } from "./lib/calendars";
 import { getSharedCalendarColors } from "./lib/sharedCalendarColors";
 import { loadCustomCalendars, saveCustomCalendars } from "./lib/customCalendars";
@@ -214,6 +214,7 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
   const [attendance, setAttendance] = useState<Record<string, Record<string, string>>>({});
   const [counters, setCounters] = useState<Record<string, Record<string, { proposed_start?: string; proposed_end?: string }>>>({});
   const syncRunning = useRef(false);
+  const registeredDeviceKey = useRef("");
 
   const friendUsers = useMemo(
     () => Array.from(new Set(calendarShares
@@ -294,7 +295,7 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
   }, [customCalendars, user]);
 
   useEffect(() => {
-    ensureDeviceKeys();
+    ensureDeviceKeys(user);
     let active = true;
     const refresh = async () => {
       if (offline) return;
@@ -451,6 +452,12 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
     }
     syncRunning.current = true;
     try {
+      const keyId = keyIdFor(user);
+      const registrationKey = `${token}:${keyId}`;
+      if (registeredDeviceKey.current !== registrationKey) {
+        await registerDeviceKey(token, keyId, devicePublicKeyFor(user));
+        registeredDeviceKey.current = registrationKey;
+      }
       // A transient failure must stop the queue for that event: sending a
       // later command first would break the per-event sequence and the server
       // would reject it as a sequence gap. Other events can still progress.

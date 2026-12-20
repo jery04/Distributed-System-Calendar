@@ -31,6 +31,11 @@ class ReplicatedState(Protocol):
     def accounts_snapshot(self) -> Dict[str, Dict[str, str]]:
         """Return account credential hashes for API authentication."""
 
+    def device_keys_snapshot(
+        self, user_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Return registered Ed25519 device public keys."""
+
     def availability(
         self,
         users: Optional[List[str]] = None,
@@ -211,6 +216,15 @@ class RaftReplica:
     def accounts_snapshot(self) -> Dict[str, Dict[str, str]]:
         """Return the registered account credential records."""
         return self.state.accounts_snapshot()
+
+    def device_keys_snapshot(
+        self, user_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Return registered Ed25519 device public keys."""
+        method = getattr(self.state, "device_keys_snapshot", None)
+        if callable(method):
+            return method(user_id)
+        return {}
 
     def availability(
         self,

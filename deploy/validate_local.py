@@ -956,7 +956,8 @@ def validate_local(
         )
         _wait_all_apis_see(api_http, cluster, token, second["uid"])
         _, new_leader_direct = replica_http.get(
-            f"{cluster.replicas[new_leader].advertise_url}/status"
+            f"{cluster.replicas[new_leader].advertise_url}/status",
+            internal_token=internal_token,
         )
         target_commit = int(new_leader_direct.get("commit_index") or 0)
 
@@ -1011,6 +1012,7 @@ def validate_local(
                 status_code, payload = replica_http.get(
                     f"{cluster.replicas[leader].advertise_url}/status",
                     timeout=2.0,
+                    internal_token=internal_token,
                 )
             except (urllib.error.URLError, OSError, ValueError):
                 return None

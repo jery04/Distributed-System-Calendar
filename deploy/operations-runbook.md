@@ -44,11 +44,21 @@ INTERNAL_TOKEN_FILE=secrets/internal-token
   so a following `up` or `rolling-restart` does not race the old lock holder
   (commit `d76379a`).
 - Back up one replica at a time and keep the backup outside the replica data
-  directory. A replica restored from an older snapshot is a follower that
-  catches up from the leader; a full-cluster restore is a separate disaster
-  operation and was not executed here.
+  directory. Always back up the data encryption key with the database: in the
+  native per-replica layout that is `data/raft/<id>.db.key` beside
+  `<id>.db`; with `SDCAL_DATA_ENCRYPTION_KEY_FILE` it is the configured key
+  file. A replica restored from an older snapshot is a follower that catches
+  up from the leader; a full-cluster restore is a separate disaster operation
+  and was not executed here. Losing the key makes encrypted rows and snapshots
+  unreadable.
+- `sdcalctl status` reads `GET /status` with the shared internal token, and
+  `/status` now requires that token (only `/health` is public). Manual curl
+  calls to replica endpoints must send `X-SDCAL-Internal-Token`.
 - `sdcalctl gen-certs --force` replaces the CA and every leaf certificate. Stop
-  APIs and replicas first; there is no cross-signed CA migration path.
+  APIs and replicas first; there is no cross-signed CA migration path. The CA
+  private key is only needed while issuing certificates; keep it offline and
+  do not copy it to runtime hosts (replicas and APIs only need the CA
+  certificate and their own leaf key).
 
 ## Preflight and starting the cluster
 
@@ -85,7 +95,14 @@ n4 reachable=yes role=follower term=1 applied_index=0 commit_index=0
 `validate` prints a placement warning when one host label holds more than two
 replicas; `profile=local` was used for the localhost fixture. Distribute the
 secret and TLS files named by `cluster.yaml` to every host before `up`, and
-restrict key permissions (private keys are written with mode `0600`).
+restrict key permissions (private keys are written with mode `0600`). Runtime
+hosts need `ca.crt`, each replica/API leaf certificate and its leaf private
+key; the CA private key generated beside `ca.crt` is only for issuing
+certificates and does not need to be copied to runtime hosts or kept for
+`validate`. Configure a shared data encryption key (for example via
+`SDCAL_DATA_ENCRYPTION_KEY_FILE` in the replica process environment, or let
+each replica auto-provision `data_dir/<id>.db.key`) and back it up with the
+data.
 
 Write a test event through any HTTPS API to verify the serving path, then read
 the same event through the other APIs. The T19 fixture sent a valid
@@ -159,9 +176,12 @@ Warnings specific to host replacement:
   replica ID with empty or restored local data.
 - Never change a replica ID or start two replicas with the same ID; the second
   process on the same DB is refused by the lock (`database is already locked`).
-- `secrets/`, `certs/` and `cluster.yaml` must match across hosts; the CA
-  private key is required next to the CA certificate by `validate` in this
-  implementation, so protect that file with operator-only permissions.
+- `secrets/`, `certs/` and `cluster.yaml` must match across hosts. Keep the
+  CA private key offline after `gen-certs`; runtime hosts only need
+  `ca.crt` plus their own leaf certificate and leaf key. A replaced host with
+  an empty data directory generates a fresh per-database key file, which is
+  fine because the new replica receives state through Raft; a host restored
+  from a backup must also receive that backup's encryption key file.
 
 ## Backup and restore from one replica snapshot
 
@@ -205,6 +225,20 @@ it caught up. All steps below are **Executed (T19)**.
 
    Fixture output: `sqlite backup written: .../backup/n4-snapshot.db`.
 
+   Also back up the encryption key used by that database. With the default
+   per-database key this is `data/n4/n4.db.key`; with a configured
+   `SDCAL_DATA_ENCRYPTION_KEY_FILE` it is that key file:
+
+   ```bash
+   cp data/n4/n4.db.key backup/n4-snapshot.db.key
+   chmod 600 backup/n4-snapshot.db.key
+   ```
+
+   The database and key must be stored together; a database restored without
+   its key cannot decrypt its log rows or snapshot. (The T19 fixture ran
+   before encryption at rest was introduced; the snapshot `data` length shown
+   below was plaintext then and is ciphertext with the same schema now.)
+
 3. Verify the backup opens and contains a non-empty snapshot row:
 
    ```bash
@@ -233,7 +267,8 @@ it caught up. All steps below are **Executed (T19)**.
    python3 -B -m server.cmd.sdcalctl down --config cluster.yaml --host host-e --runtime native
    rm -f data/n4/n4.db data/n4/n4.db-wal data/n4/n4.db-shm
    cp backup/n4-snapshot.db data/n4/n4.db
-   chmod 600 data/n4/n4.db
+   cp backup/n4-snapshot.db.key data/n4/n4.db.key
+   chmod 600 data/n4/n4.db data/n4/n4.db.key
    python3 -B -m server.cmd.sdcalctl up --config cluster.yaml --host host-e --runtime native
    python3 -B -m server.cmd.sdcalctl status --config cluster.yaml
    ```

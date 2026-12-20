@@ -12,6 +12,9 @@
 #                          (si falta se genera uno por ejecución)
 #   SDCAL_AUTH_RATE_LIMIT  intentos de registro/login por IP y ventana (30)
 #   SDCAL_AUTH_RATE_WINDOW_S ventana del límite de autenticación en segundos (60)
+#   SDCAL_SECRETS_DIR      directorio local para secretos generados
+#                          (por defecto deploy/.secrets; debe persistir y
+#                          respaldarse junto con los volúmenes)
 #   SDCAL_SKIP_BUILD=1     reutiliza las imágenes ya construidas
 set -euo pipefail
 
@@ -49,6 +52,25 @@ fi
 if [ -z "${SDCAL_INTERNAL_TOKEN:-}" ]; then
   SDCAL_INTERNAL_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
 fi
+
+SECRETS_DIR="${SDCAL_SECRETS_DIR:-$ROOT/deploy/.secrets}"
+DATA_KEY_FILE="$SECRETS_DIR/data-encryption.key"
+mkdir -p "$SECRETS_DIR"
+chmod 700 "$SECRETS_DIR"
+if [ ! -f "$DATA_KEY_FILE" ]; then
+  python3 - "$DATA_KEY_FILE" <<'PY'
+import base64
+import os
+import sys
+
+path = sys.argv[1]
+key = base64.urlsafe_b64encode(os.urandom(32)).rstrip(b"=").decode("ascii")
+descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+with os.fdopen(descriptor, "w", encoding="ascii") as handle:
+    handle.write(key + "\n")
+PY
+fi
+chmod 600 "$DATA_KEY_FILE"
 
 PEERS="$(python3 - "$REPLICAS" <<'PY'
 import json
@@ -105,6 +127,8 @@ for index in $(seq 1 "$REPLICAS"); do
     -e SDCAL_REPLICA_DATA_DIR=/app/data/raft \
     -e SDCAL_REPLICA_PEERS="$PEERS" \
     -e SDCAL_INTERNAL_TOKEN="$SDCAL_INTERNAL_TOKEN" \
+    -e SDCAL_DATA_ENCRYPTION_KEY_FILE=/run/secrets/data-encryption.key \
+    -v "$DATA_KEY_FILE:/run/secrets/data-encryption.key:ro" \
     -v "sdcal-data-$index:/app/data" \
     "$IMAGE-replica" >/dev/null
 done
@@ -141,6 +165,7 @@ for index in $(seq 1 "$APIS"); do
     -e SDCAL_INTERNAL_TOKEN="$SDCAL_INTERNAL_TOKEN" \
     -e SDCAL_API_TOKENS="${SDCAL_API_TOKENS:-}" \
     -e SDCAL_AUTH_SECRET="$SDCAL_AUTH_SECRET" \
+    -e SDCAL_ALLOW_INSECURE_HTTP=1 \
     -e SDCAL_AUTH_RATE_LIMIT="${SDCAL_AUTH_RATE_LIMIT:-}" \
     -e SDCAL_AUTH_RATE_WINDOW_S="${SDCAL_AUTH_RATE_WINDOW_S:-}" \
     -p "$port:8080" "$IMAGE-api" >/dev/null

@@ -36,11 +36,11 @@ class SlidingWindowLimiter:
             count += 1
             self._hits[key] = (started, count)
             if len(self._hits) > MAX_TRACKED_KEYS:
-                self._prune(now)
+                self._prune(now, keep=key)
             return count <= self.limit
 
-    def _prune(self, now: float) -> None:
-        """Remove expired keys and bound memory use when the key limit is exceeded."""
+    def _prune(self, now: float, keep: Optional[str] = None) -> None:
+        """Remove expired keys, then evict the oldest buckets above the cap."""
         expired = [
             key
             for key, (started, _count) in self._hits.items()
@@ -48,9 +48,16 @@ class SlidingWindowLimiter:
         ]
         for key in expired:
             self._hits.pop(key, None)
-        if len(self._hits) > MAX_TRACKED_KEYS:
-            # Fail open rather than growing without bound.
-            self._hits.clear()
+        while len(self._hits) > MAX_TRACKED_KEYS:
+            candidates = [
+                (started, key)
+                for key, (started, _count) in self._hits.items()
+                if key != keep
+            ]
+            if not candidates:
+                break
+            _started, oldest = min(candidates)
+            self._hits.pop(oldest, None)
 
 
 def _positive_int(value: Optional[str], default: int) -> int:

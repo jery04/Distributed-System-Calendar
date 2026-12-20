@@ -151,14 +151,15 @@ every endpoint on it requires a shared secret.
 
 | Endpoint | Authentication |
 | --- | --- |
-| `GET /health`, `GET /status` | Public on the internal network (no token); used by container healthchecks and leader discovery. They expose liveness and Raft status metadata, not calendar data. |
-| `GET /metrics`, `POST /metrics/reset`, `POST /message`, `POST /propose`, `POST /snapshot`, `GET /state`, `GET /accounts`, `GET /sync` | Require `X-SDCAL-Internal-Token` matching the trimmed `SDCAL_INTERNAL_TOKEN`. A missing token returns 401 and an incorrect token returns 403. `/message` carries the Raft RPCs, and `NativeTransport` sends the header on every replica call. |
+| `GET /health` | Public on the internal network (no token); used only by container healthchecks. It exposes liveness and the replica id, not calendar data or Raft metadata. |
+| `GET /status`, `GET /metrics`, `POST /metrics/reset`, `POST /message`, `POST /propose`, `POST /snapshot`, `GET /state`, `GET /accounts`, `GET /keys`, `GET /sync` | Require `X-SDCAL-Internal-Token` matching the trimmed `SDCAL_INTERNAL_TOKEN`. A missing token returns 401 and an incorrect token returns 403. `/message` carries the Raft RPCs, and `NativeTransport` sends the header on every replica call. `/keys` returns registered device public keys and accepts an optional `user_id` filter. |
 
 `SDCAL_INTERNAL_TOKEN` is trimmed, and blank or whitespace-only values are
 treated as unset. The replica refuses to start without a token unless
 `SDCAL_INTERNAL_DEV_MODE=1` (or `true`/`yes`/`on`) is set explicitly; that
 development mode disables the token check on protected replica endpoints and
-must not be used in a deployment.
+must not be used in a deployment. `sdcalctl status` and the cluster facade
+read `/status` with the token configured by `cluster.yaml`.
 
 ### API HTTP endpoints
 
@@ -168,7 +169,31 @@ from the replica shared secret:
 | Endpoint | Authentication |
 | --- | --- |
 | `GET /health`, `GET /ready`, `POST /v1/auth/register`, `POST /v1/auth/login` | Public (no bearer token). Register/login and `/ready` require `SDCAL_AUTH_SECRET`; register/login are rate-limited. `/ready` also requires a leader with quorum in cluster mode. |
-| `GET /v1/auth/me`, `POST /v1/users/validate`, `POST /v1/commands`, `POST /v1/command`, `GET /v1/status`, `GET /v1/kv/{key}`, `GET /v1/availability`, `GET /v1/conflicts`, `GET /v1/sync` | Require `Authorization: Bearer <token>` issued by login/register or configured through `SDCAL_API_TOKENS`. |
+| `GET /v1/auth/me`, `POST /v1/users/validate`, `POST /v1/keys`, `POST /v1/commands`, `POST /v1/command`, `GET /v1/status`, `GET /v1/kv/{key}`, `GET /v1/availability`, `GET /v1/conflicts`, `GET /v1/sync` | Require `Authorization: Bearer <token>` issued by login/register or configured through `SDCAL_API_TOKENS`. `POST /v1/keys` registers the authenticated user's Ed25519 device public key (`key_id` and hex `public_key`); once a user has a registered key, commands for that user must carry a valid signature from that key. `GET /docs`, `GET /redoc` and `GET /openapi.json` are disabled (404). |
+
+### Additional API hardening
+
+- Every HTTP response includes `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`,
+  `Cache-Control: no-store` and a restrictive `Permissions-Policy`;
+  HTTPS responses also set HSTS.
+- API request bodies are capped at 64 KiB by default
+  (`SDCAL_MAX_REQUEST_BYTES`); replica request bodies are capped at 8 MiB
+  (`SDCAL_REPLICA_MAX_REQUEST_BYTES`). Oversized requests receive HTTP 413
+  `{"detail":{"reason":"request_too_large"}}`.
+- Passwords for new accounts are hashed with scrypt; legacy PBKDF2 records
+  still verify. Login timing is equalized for missing accounts.
+- The authentication rate limiter keeps at most 10,000 active buckets and
+  evicts the oldest bucket instead of clearing all counters.
+- `sdcald` binds to `127.0.0.1` by default and refuses plain HTTP on a
+  non-loopback address unless API TLS is configured or
+  `SDCAL_ALLOW_INSECURE_HTTP=1` is set explicitly. The Docker reference
+  deployment sets that opt-in because it serves plain HTTP on a private
+  Docker network.
+- Secrets named by `cluster.yaml` are loaded into the API process memory
+  instead of being copied into `os.environ`.
+- `SDCAL_REQUIRE_SIGNATURES=1` rejects unsigned commands even before the user
+  has registered a device key.
 
 ## ⚙️ Environment variables
 
@@ -178,7 +203,8 @@ Deployment scripts:
 | --- | --- | --- |
 | `SDCAL_AUTH_SECRET` | — (required, >= 32 chars) | Shared secret for signed user sessions and `/ready` in every mode. |
 | `SDCAL_API_TOKENS` | empty | Optional JSON map `user -> token` or `user -> [tokens]`; each token >= 32 chars. Passed to APIs. |
-| `SDCAL_INTERNAL_TOKEN` | generated per run | Shared secret (`X-SDCAL-Internal-Token`) for protected internal replica endpoints, passed to replicas and APIs. `/health` and `/status` stay public. |
+| `SDCAL_INTERNAL_TOKEN` | generated per run | Shared secret (`X-SDCAL-Internal-Token`) for protected internal replica endpoints (including `/status`), passed to replicas and APIs. `/health` stays public. |
+| `SDCAL_SECRETS_DIR` | `deploy/.secrets` | Host directory where `up-native.sh` stores the generated AES-256-GCM data key (`data-encryption.key`, mode `0600`). It is mounted read-only into every replica. Back it up out of band with the data volumes. |
 | `SDCAL_REPLICAS` | `5` | Number of Raft replicas (and `sdcal-data-N` volumes); must be >= 3 for a quorum. |
 | `SDCAL_APIS` | `3` | Number of API containers, published on `8081` .. `8080+SDCAL_APIS`. |
 | `SDCAL_NETWORK` | `sdcal` | Docker network name. |
@@ -199,7 +225,10 @@ API process (`python -m server.cmd.sdcald`):
 | `SDCAL_AUTH_SECRET` | — | Session signing secret (`/ready` requires it). |
 | `SDCAL_API_TOKENS` | — | Static bearer tokens (JSON map user -> token/list). |
 | `--no-ray`, `--embedded`, `--raft-replicas 0` | cluster mode | Local single-process coordinator without Raft, for development only. |
-| `--host` / `--port` | `0.0.0.0` / `8080` | Bind address and port. |
+| `--host` / `--port` | `127.0.0.1` / `8080` | Bind address and port. The Docker reference deployment passes `--host=0.0.0.0` with `SDCAL_ALLOW_INSECURE_HTTP=1`. |
+| `SDCAL_ALLOW_INSECURE_HTTP` | unset | Explicit opt-in (`1`/`true`/`yes`/`on`) for plain HTTP on a non-loopback bind; refused by default. |
+| `SDCAL_MAX_REQUEST_BYTES` | `65536` | Maximum request body size accepted by the API. |
+| `SDCAL_REQUIRE_SIGNATURES` | unset | `1`/`true`/`yes`/`on` requires a registered-key Ed25519 signature on every command, even before a user registers a key. |
 | `SDCAL_AUTH_RATE_LIMIT` / `SDCAL_AUTH_RATE_WINDOW_S` | `30` / `60` | Auth rate limiting. |
 
 Replica process (`python -m server.cmd.sdcal_replica`):
@@ -208,16 +237,18 @@ Replica process (`python -m server.cmd.sdcal_replica`):
 | --- | --- | --- |
 | `--replica-id` / `SDCAL_REPLICA_ID` | — (required) | Stable ID `n<number>`; never derived from startup order. |
 | `--peers` / `SDCAL_REPLICA_PEERS` | `{}` in code; required in deployment | JSON map replica ID -> base URL. The replica ignores its own entry. |
-| `--data-dir` / `SDCAL_REPLICA_DATA_DIR` | `data/raft` (`/app/data/raft` in the image) | Directory holding `n*.db` and `n*.db.lock`. |
-| `--host` / `SDCAL_REPLICA_HOST` | `0.0.0.0` | Listen address. |
+| `--data-dir` / `SDCAL_REPLICA_DATA_DIR` | `data/raft` (`/app/data/raft` in the image) | Directory holding `n*.db`, `n*.db.lock` and the default per-database encryption key `n*.db.key`. |
+| `--host` / `SDCAL_REPLICA_HOST` | `127.0.0.1` | Listen address. The Docker image sets `0.0.0.0` because replicas communicate over the container network. |
 | `--port` / `SDCAL_REPLICA_PORT` | `8090` | Listen port. |
 | `--tick-interval` / `SDCAL_REPLICA_TICK_INTERVAL` | `0.05` s | Interval between Raft ticks. |
 | `--election-timeout-low` / `SDCAL_REPLICA_ELECTION_TIMEOUT_LOW` | `0.5` s | Minimum election timeout. |
 | `--election-timeout-high` / `SDCAL_REPLICA_ELECTION_TIMEOUT_HIGH` | `1.5` s | Maximum election timeout. |
 | `--heartbeat-interval` / `SDCAL_REPLICA_HEARTBEAT_INTERVAL` | `0.05` s | Leader heartbeat interval. |
 | `--snapshot-threshold` / `SDCAL_REPLICA_SNAPSHOT_THRESHOLD` | `1000` | Applied log entries between automatic snapshots. |
-| `SDCAL_INTERNAL_TOKEN` | — | Shared secret required on protected replica endpoints (`/health` and `/status` stay public). |
+| `SDCAL_INTERNAL_TOKEN` | — | Shared secret required on protected replica endpoints (`/health` stays public); `/status` requires it. |
 | `SDCAL_INTERNAL_DEV_MODE` | unset | `1`/`true`/`yes`/`on` explicitly allows protected replica endpoints without a token (development only). |
+| `SDCAL_DATA_ENCRYPTION_KEY` | unset | Optional base64url or hex 256-bit AES-GCM key overriding the key file. Prefer `SDCAL_DATA_ENCRYPTION_KEY_FILE` so the key is not in the environment. |
+| `SDCAL_DATA_ENCRYPTION_KEY_FILE` | unset | Optional path to a 32-byte key file (created atomically with mode `0600` if missing). When unset, each database uses `<db>.key` beside it. `up-native.sh` mounts a shared key read-only and sets this variable. |
 
 Replica-to-replica transport (read by each replica process):
 
@@ -227,6 +258,28 @@ Replica-to-replica transport (read by each replica process):
 | `SDCAL_RAFT_TRANSPORT_FAILURE_THRESHOLD` | `2` | Consecutive failures before marking a peer down. |
 | `SDCAL_RAFT_TRANSPORT_FAILURE_COOLDOWN` | `0.5` s | How long a failed peer is skipped. |
 | `SDCAL_INTERNAL_TOKEN` | — | Sent as `X-SDCAL-Internal-Token` on replica RPCs (`/message`). |
+
+## 🔒 Encryption at rest
+
+- Raft SQLite log commands and snapshot blobs (`n*.db`) are encrypted with
+  AES-256-GCM using random 96-bit nonces and context-specific AAD. The
+  database enables `secure_delete`. Existing plaintext rows are still readable
+  and are rewritten encrypted on the next write.
+- The Python client outbox (`client/outbox.py`) encrypts command payloads,
+  stored errors, remote events and attendance data using the same format.
+- Key files are created atomically with mode `0600`; parent directories are
+  kept readable only by the owner. The environment variables
+  `SDCAL_DATA_ENCRYPTION_KEY` / `SDCAL_DATA_ENCRYPTION_KEY_FILE` can supply a
+  cluster-wide key instead.
+- Losing the key makes the encrypted database rows unrecoverable. Back up the
+  key file with the database (for the Docker reference deployment, back up
+  `deploy/.secrets/data-encryption.key`; for native per-replica databases,
+  back up `data/raft/n*.db.key` alongside `n*.db`). There is no automatic key
+  rotation; rotating the key requires a full restore or replica replay with
+  the old key available.
+- Event payloads are **not** end-to-end encrypted: the server must read them
+  for calendar conflict checks, availability, sharing and the deterministic
+  FSM.
 
 ## ⏱️ Timeouts and timings
 

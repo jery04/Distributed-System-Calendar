@@ -371,7 +371,7 @@ def verify_local(config_path: str) -> None:
         if health.get("status") != "ok" or health.get("replica_id") != node_id:
             fail(f"réplica {node_id} /health inesperado: {health}")
         status = _local_request_json(
-            f"{spec.advertise_url}/status", context=context
+            f"{spec.advertise_url}/status", context=context, internal_token=internal_token
         )
         if status.get("node_id") != node_id:
             fail(f"réplica {node_id} /status no corresponde a su id")

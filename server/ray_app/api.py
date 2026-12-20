@@ -1,5 +1,10 @@
 """Defines authenticated calendar API routes and adapts requests to the local or Raft coordinator."""
+import os
 from typing import Any, Dict, Optional, Set
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+from pkg.protocol.envelope import Envelope
 
 try:
     from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -22,10 +27,16 @@ from .auth import (
     normalize_user_id,
     verify_password,
 )
+from .http_security import (
+    SecurityMiddleware,
+    max_request_bytes_from_environment,
+)
 from .raft_cluster import NoLeaderError
 from .ratelimit import limiter_from_environment
 
 
+MAX_REQUEST_BYTES = max_request_bytes_from_environment()
+ENV_REQUIRE_SIGNATURES = "SDCAL_REQUIRE_SIGNATURES"
 local_coordinator = Coordinator()
 raft_cluster: Optional[Any] = None
 auth_limiter = limiter_from_environment()
@@ -167,7 +178,105 @@ def _enforce_auth_rate_limit(request, route: str) -> None:
     )
 
 
-app = FastAPI(title="SD Calendario") if FastAPI is not None else None
+app = (
+    FastAPI(
+        title="SD Calendario",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+    if FastAPI is not None
+    else None
+)
+if app is not None:
+    app.add_middleware(SecurityMiddleware, max_body_bytes=MAX_REQUEST_BYTES)
+
+
+def _truthy_environment(name: str) -> bool:
+    """Return whether a boolean environment flag is explicitly enabled."""
+    return str(os.environ.get(name, "")).strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+def _device_keys_for(user_id: str) -> Dict[str, str]:
+    """Return the registered device public keys for one user."""
+    cluster = get_cluster()
+    try:
+        if cluster is not None:
+            method = getattr(cluster, "device_keys_snapshot", None)
+            if not callable(method):
+                return {}
+            keys = method(user_id)
+        else:
+            keys = resolve(call_coordinator("device_keys_snapshot", user_id))
+    except NoLeaderError as exc:
+        raise _unavailable(exc) from exc
+    except _QUERY_TIMEOUT_ERRORS as exc:
+        raise _query_timeout(exc) from exc
+    if not isinstance(keys, dict):
+        return {}
+    return {
+        key_id: public_key
+        for key_id, public_key in keys.items()
+        if isinstance(key_id, str) and isinstance(public_key, str)
+    }
+
+
+def _verify_command_signature(command: Dict[str, Any], user_id: str) -> None:
+    """Enforce registered Ed25519 signatures once a key is registered."""
+    try:
+        envelope = Envelope.from_dict(command)
+    except (KeyError, TypeError, ValueError):
+        # Malformed envelopes are rejected by the state machine as before.
+        return
+    try:
+        registered = _device_keys_for(user_id)
+    except HTTPException as exc:
+        if exc.status_code == 503:
+            # Let the command proposal report the same availability failure.
+            return
+        raise
+    strict = _truthy_environment(ENV_REQUIRE_SIGNATURES)
+    if not (
+        registered
+        or strict
+        or envelope.signature is not None
+        or envelope.key_id.startswith("did:")
+    ):
+        # Legacy token-authenticated command without a registered device key.
+        return
+    if not envelope.key_id:
+        raise HTTPException(
+            status_code=403, detail={"reason": "signature_required"}
+        )
+    if envelope.key_id not in registered:
+        if envelope.signature is None:
+            raise HTTPException(
+                status_code=403, detail={"reason": "signature_required"}
+            )
+        raise HTTPException(
+            status_code=403, detail={"reason": "key_not_registered"}
+        )
+    if envelope.signature is None:
+        raise HTTPException(
+            status_code=403, detail={"reason": "signature_required"}
+        )
+    try:
+        public_key = Ed25519PublicKey.from_public_bytes(
+            bytes.fromhex(registered[envelope.key_id])
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=403, detail={"reason": "invalid_signature"}
+        ) from exc
+    if not envelope.verify(public_key):
+        raise HTTPException(
+            status_code=403, detail={"reason": "invalid_signature"}
+        )
 
 
 def _account_snapshot() -> Dict[str, Any]:
@@ -303,6 +412,41 @@ if app is not None:
             return {"exists": False}
         return {"exists": candidate in _registered_user_ids()}
 
+    @app.post("/v1/keys")
+    def register_device_key(
+        body: Dict[str, Any],
+        user_id: str = Depends(authenticated_user),
+    ):
+        """Register (or confirm) the authenticated user's Ed25519 device key."""
+        public_key = body.get("public_key")
+        if isinstance(public_key, str):
+            public_key = public_key.strip().lower()
+        command = {
+            "internal_type": "REGISTER_DEVICE_KEY",
+            "user_id": user_id,
+            "key_id": body.get("key_id"),
+            "public_key": public_key,
+        }
+        cluster = get_cluster()
+        if cluster is not None:
+            try:
+                result = cluster.propose(command)
+            except NoLeaderError as exc:
+                raise HTTPException(
+                    status_code=503, detail={"reason": str(exc)}
+                ) from exc
+            if result is None:
+                raise HTTPException(
+                    status_code=503,
+                    detail={"reason": "raft: device key not committed (no quorum)"},
+                )
+        else:
+            result = resolve(call_coordinator("apply", command))
+        code = int(result["code"])
+        if code != 200:
+            raise HTTPException(status_code=code, detail=result["result"])
+        return result["result"]
+
     @app.post("/v1/commands")
     @app.post("/v1/command")
     def apply_command(
@@ -318,6 +462,7 @@ if app is not None:
             raise HTTPException(
                 status_code=403, detail={"reason": "sender_identity_mismatch"}
             )
+        _verify_command_signature(command, user_id)
         payload = command.get("payload")
         kind = (
             payload.get("kind", "group" if payload.get("participants") else "personal")

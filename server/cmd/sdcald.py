@@ -1,6 +1,7 @@
 """Starts the calendar API over the native HTTP Raft cluster."""
 
 import argparse
+import ipaddress
 import json
 import os
 import ssl
@@ -9,12 +10,15 @@ from typing import Any, Dict, Mapping, Optional, Sequence
 
 import uvicorn
 
+from server.ray_app import auth as api_auth
+
 ENV_RAFT_PEERS = "SDCAL_RAFT_PEERS"
 ENV_AUTH_SECRET = "SDCAL_AUTH_SECRET"
 ENV_API_TOKENS = "SDCAL_API_TOKENS"
 ENV_INTERNAL_TOKEN = "SDCAL_INTERNAL_TOKEN"
+ENV_ALLOW_INSECURE_HTTP = "SDCAL_ALLOW_INSECURE_HTTP"
 DEFAULT_RUNTIME = "native"
-DEFAULT_HOST = "0.0.0.0"
+DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8080
 RUNTIMES = ("native",)
 # Bound graceful shutdown so idle keep-alive clients cannot block restarts.
@@ -209,22 +213,35 @@ def _read_secret(path: Any, kind: str) -> str:
     return value
 
 
-def _apply_environment(updates: Mapping[str, str]) -> Dict[str, Optional[str]]:
-    """Apply environment updates and return the previous values."""
-    previous: Dict[str, Optional[str]] = {}
-    for name, value in updates.items():
-        previous[name] = os.environ.get(name)
-        os.environ[name] = value
-    return previous
+def _is_loopback_host(host: Optional[str]) -> bool:
+    """Return whether a bind address only accepts local loopback clients."""
+    if not isinstance(host, str):
+        return False
+    candidate = host.strip().strip("[]").lower()
+    if candidate == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(candidate).is_loopback
+    except ValueError:
+        return False
 
 
-def _restore_environment(previous: Mapping[str, Optional[str]]) -> None:
-    """Restore environment values saved by ``_apply_environment``."""
-    for name, value in previous.items():
-        if value is None:
-            os.environ.pop(name, None)
-        else:
-            os.environ[name] = value
+def _validate_public_listener(
+    host: Optional[str], *, has_tls: bool, environ: Mapping[str, str]
+) -> None:
+    """Refuse plain HTTP on non-loopback public listeners unless opted in."""
+    if has_tls:
+        return
+    opt_in = str(environ.get(ENV_ALLOW_INSECURE_HTTP, "")).strip().lower()
+    if opt_in in ("1", "true", "yes", "on"):
+        return
+    if _is_loopback_host(host):
+        return
+    raise ValueError(
+        "auth: refusing plain HTTP on non-loopback host "
+        f"{host!r}; bind to loopback, configure API TLS, or set "
+        f"{ENV_ALLOW_INSECURE_HTTP}=1 explicitly for local deployment"
+    )
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
@@ -252,6 +269,9 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         else:
             host = args.host or DEFAULT_HOST
             port = args.port if args.port is not None else DEFAULT_PORT
+        _validate_public_listener(
+            host, has_tls=bool(server_tls), environ=os.environ
+        )
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
 
@@ -266,10 +286,14 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
 
     from server.ray_app.api import app
 
-    previous_env: Dict[str, Optional[str]] = {}
+    runtime_secrets = False
     try:
         if env_updates:
-            previous_env = _apply_environment(env_updates)
+            api_auth.configure_runtime_secrets(
+                auth_secret=env_updates.get(ENV_AUTH_SECRET),
+                api_tokens=env_updates.get(ENV_API_TOKENS),
+            )
+            runtime_secrets = True
         uvicorn.run(
             app,
             host=host,
@@ -278,7 +302,8 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             **server_tls,
         )
     finally:
-        _restore_environment(previous_env)
+        if runtime_secrets:
+            api_auth.clear_runtime_secrets()
         if native_cluster is not None:
             native_cluster.close()
 
