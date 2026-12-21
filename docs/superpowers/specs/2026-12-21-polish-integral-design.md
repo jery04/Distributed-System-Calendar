@@ -335,16 +335,28 @@ de KDF se mantiene y el rate limit de registro sigue activo.
 **Replay de `SHARE_CALENDAR` tras evictar `seen`.** Se añade al FSM una
 secuencia monotónica por propietario y calendario
 (`calendar_share_sequences[owner][calendar]`), persistida en snapshot.
-`SHARE_CALENDAR` usa `envelope.sequence`: la primera operación (crear,
-actualizar o revocar con lista vacía) usa 1; las siguientes deben ser
-`última + 1`. Un `sequence <= última` devuelve `409 stale_sequence` (o
-`deduplicated` si el `msg_id` aún está en `seen`, sin reaplicar), de modo que
-un replay antiguo no puede recrear un share revocado aunque `seen` se haya
+`SHARE_CALENDAR` usa `envelope.sequence` como secuencia monotónica: la
+primera operación (crear, actualizar o revocar con lista vacía) usa 1; el
+servidor acepta cualquier `sequence > última` y avanza la secuencia a ese
+valor (no exige `+1` estricto, para que un cliente que se resincroniza pueda
+salir de un hueco), y rechaza `sequence <= última` con `409 stale_sequence`
+(o `deduplicated` si el `msg_id` aún está en `seen`, sin reaplicar). Así un
+replay antiguo no puede recrear un share revocado aunque `seen` se haya
 evitado. `from_snapshot` inicializa secuencias ausentes a 0 para snapshots
-antiguos. La UI que envía shares se actualiza en la misma etapa (y se
-reconstruye `ui/dist`): guarda la secuencia por usuario/calendario en
-`localStorage`, la incrementa al guardar/revocar y la usa en el envelope; los
-shares pendientes del outbox conservan su secuencia.
+antiguos.
+
+El snapshot de `sync_for` expone `share_sequences: {calendar: última}` para
+el usuario propietario, de modo que un cliente nuevo, con
+`localStorage` limpio o con un share anterior a la actualización pueda
+arrancar la secuencia sin adivinar. La UI que envía shares se actualiza en la
+misma etapa (y se reconstruye `ui/dist`): mantiene la secuencia por
+usuario/calendario en `localStorage`, la sincroniza con
+`max(local, servidor)` al recibir el snapshot y la incrementa al
+guardar/revocar; los shares pendientes del outbox conservan su secuencia.
+Un item `STALE` de share no se reintenta con el mismo número: la UI ofrece
+“Recargar y reaplicar” (actualiza la secuencia desde el snapshot y encola un
+comando nuevo con `actual + 1` y `msg_id` nuevo) o “Descartar”; un reintento
+normal solo aplica a fallos transitorios con la secuencia original.
 
 **Límites de estado (caps).** Constantes documentadas y probadas:
 
@@ -368,31 +380,49 @@ shares pendientes del outbox conservan su secuencia.
   `ver`/`jti` se interpretan como `ver=0` sin `jti` para no romper sesiones
   existentes; la revocación global (incrementar versión) los invalida.
 - El registro de cuenta en el FSM guarda `token_version` (por defecto 0) y un
-  conjunto acotado `revoked_tokens` (`jti -> expires_at`) en el estado
-  replicado. Comandos internos deterministas:
-  - `REVOKE_TOKEN` con `jti`, `expires_at` y `now` (el `now` lo pone la API
-    en el comando; el FSM poda entradas con `expires_at <= now` antes de
-    insertar y rechaza con 503/`revocation_store_full` si tras podar supera
-    `MAX_REVOKED_TOKENS`).
+  conjunto acotado `revoked_tokens` (`(user_id, jti) -> expires_at`) en el
+  estado replicado. Comandos internos deterministas:
+  - `REVOKE_TOKEN` con `user_id`, `jti`, `expires_at` y `now` (el `now` lo
+    pone la API en el comando; el FSM poda entradas con `expires_at <= now`
+    antes de insertar y rechaza con 503/`revocation_store_full` si tras podar
+    supera `MAX_REVOKED_TOKENS`).
   - `REVOKE_ALL_TOKENS` para el usuario incrementa `token_version` (se usa
-    desde un endpoint de cambio/revocación de sesiones si se añade; al menos
-    se expone el mecanismo y se prueba).
+    para logout de tokens legacy o revocación global; ver abajo).
 - `authenticated_user` valida HMAC/expiración como hoy. Si el token es un
-  token firmado (no estática de `SDCAL_API_TOKENS`), consulta el estado de
-  cuentas/revocaciones del líder (lectura confirmada) y exige que la cuenta
-  exista, que `ver == token_version` y que `jti` no esté revocado. Los tokens
-  estáticos de configuración siguen validándose solo contra el registro
-  estático; su revocación es cambiar la configuración/desplegar. La consulta
-  de estado de autenticación no se cachea inicialmente (la corrección manda
-  sobre latencia; las rutas ya hacían lecturas al clúster) y se mide en
-  pruebas de integración.
-- Nuevo `POST /v1/auth/logout` autenticado: para un token firmado propone
-  `REVOKE_TOKEN` con su `jti`/`exp`; para un token estático devuelve 200
-  indicando que la revocación es por configuración (la UI limpia la sesión
-  local igualmente). La UI llama a logout antes de limpiar `localStorage`
-  cuando hay red, sin bloquear el cierre de sesión si falla.
+  token firmado (no estática de `SDCAL_API_TOKENS`), consulta un estado de
+  autenticación **por usuario** (no la tabla completa de cuentas ni la lista
+  global de revocaciones) desde el líder confirmado: un nuevo endpoint
+  interno `auth_material(user_id, jti)` devuelve
+  `{exists, token_version, revoked, device_keys}` (claves públicas del
+  usuario, nunca hashes de contraseña ni entradas de otros usuarios). La API
+  exige que la cuenta exista, que `ver == token_version` y que `jti` no esté
+  revocado. Los tokens estáticos de configuración siguen validándose solo
+  contra el registro estático; su revocación es cambiar la
+  configuración/desplegar.
+- **Fan-out por petición.** La dependencia de autenticación construye un
+  contexto de petición (`AuthContext` con `user_id`, `device_keys`, etc.) a
+  partir de una única lectura confirmada de `auth_material`, y
+  `_verify_command_signature` reutiliza ese contexto en lugar de volver a
+  consultar `/keys`. `accounts_snapshot` se mantiene para login, registro y
+  validación de usuarios registrados (no para cada comando); las rutas que
+  necesitan validar destinatarios/participantes pueden usar una lectura de
+  cuentas propia o un endpoint acotado, pero un `POST /v1/commands` normal no
+  debe encadenar tres barreras independientes. El coste de la lectura
+  confirmada se mide en pruebas de integración; no se cachea entre peticiones
+  inicialmente.
+- **Logout y tokens legacy.** `POST /v1/auth/logout` autenticado revoca el
+  token firmado actual con `REVOKE_TOKEN` cuando el token trae `jti`. Para un
+  token firmado legacy sin `jti` (emitido antes de este cambio), los tokens
+  legacy se siguen aceptando hasta su expiración, pero el logout propone
+  `REVOKE_ALL_TOKENS` para incrementar `token_version`: el logout es efectivo
+  y cierra también las demás sesiones de esa cuenta (los otros dispositivos
+  deberán iniciar sesión de nuevo). La UI informa de que se cerraron todas
+  las sesiones de la cuenta cuando corresponda y limpia la sesión local; para
+  tokens estáticos el endpoint devuelve 200 indicando que la revocación es
+  por configuración.
 - `accounts`/`revoked_tokens`/`token_version` se incluyen en snapshot y
-  restore, y `CoordinatorState`/`RaftCluster` exponen la lectura necesaria.
+  restore, y `CoordinatorState`/`RaftCluster` exponen las lecturas
+  necesarias (`auth_material`, `accounts_snapshot`).
 
 **Verificación de contraseña sin atajos por tipo.**
 
@@ -443,6 +473,12 @@ shares pendientes del outbox conservan su secuencia.
     (replica parada) que abre el almacén en modo migración, valida el JSON
     legacy, reescribe log y snapshot cifrados de forma atómica y verifica la
     lectura cifrada. Después, la réplica arranca en modo estricto.
+  - La migración exige una clave explícita: si ya existe una clave (sidecar o
+    `data_key_file`/`SDCAL_DATA_ENCRYPTION_KEY_FILE`) se usa esa; si no
+    existe, el operador debe pasar `--generate-key` (o crear la clave con
+    permisos `0600` antes) y el comando indica qué archivo se creó y que debe
+    respaldarse. La migración nunca genera una clave de forma silenciosa y
+    el modo `--allow-legacy-plaintext` solo está activo durante ese comando.
   - `client/outbox.py`: función/CLI explícita de migración
     (`migrate_legacy=True`) que cifra filas legacy y luego exige cifrado; la
     lectura normal rechaza texto plano legacy con un error claro.
@@ -452,6 +488,13 @@ shares pendientes del outbox conservan su secuencia.
   la clave. Solo auto-crea clave para una base nueva/vacía. La comprobación
   se hace antes de abrir/crear la clave y se prueba con una base existente
   sin sidecar.
+- **Clave compartida configurada por entorno.** Si
+  `SDCAL_DATA_ENCRYPTION_KEY_FILE` está definido, `key_from_environment` no
+  debe crear el archivo si falta: la clave compartida debe existir y ser
+  válida; si falta o no se puede leer, el proceso falla al arrancar con un
+  error claro (y `sdcalctl validate` lo detecta antes). Solo los despliegues
+  nuevos de `up-native.sh` generan ese archivo; una réplica/API nunca lo
+  auto-provisiona. Esto aplica también a montajes de solo lectura.
 - `deploy/up-native.sh` (etapa 2) aplica la misma regla a la clave compartida:
   no generar si hay volúmenes/datos existentes.
 
@@ -689,12 +732,19 @@ shares pendientes del outbox conservan su secuencia.
     servidor (no con el `currentDetailEvent.sequence` obsoleto). El outbox
     bloquea por `uid` hasta que el comando anterior se resuelva y al
     reintentar usa la secuencia original del item.
+- **Sincronización de shares y recuperación de `STALE`.** El snapshot de
+  `sync_for` incluye `share_sequences` del propietario; al reconciliar, la UI
+  actualiza su mapa local con el máximo y, si hay un share `STALE`, ofrece
+  recargar el snapshot y reaplicar con la secuencia actual + 1 y un `msg_id`
+  nuevo, o descartarlo; nunca reintenta el mismo número. Los shares
+  pendientes conservan su secuencia y se ordenan por calendario.
 - Al llegar el snapshot/sync del servidor se reemplaza la secuencia local
   por la del servidor para eventos confirmados; los pendientes conservan su
   secuencia y se ordenan por `uid`.
 - Pruebas unitarias del reducer para cada tipo de comando, incluyendo
-  `REPLY` seguido de `CANCEL`, `COUNTER` seguido de `REANCHOR` y errores
-  `stale_sequence`.
+  `REPLY` seguido de `CANCEL`, `COUNTER` seguido de `REANCHOR`, errores
+  `stale_sequence` y bootstrap/reaplicación de secuencia de shares en un
+  cliente nuevo.
 
 ### 3.4 Sincronización incremental y almacenamiento eficiente
 
@@ -829,13 +879,18 @@ shares pendientes del outbox conservan su secuencia.
   - FSM: visibilidad pública vs freebusy en API y FSM, freebusy con
     calendarios personalizados/ventanas manuales, conflicto de editor vs
     organizador, registro idempotente, replay de `SHARE_CALENDAR` tras
-    evicción de `seen`, caps de claves/ventanas/shares/participantes,
-    snapshot/restore de campos nuevos;
-  - auth: tokens revocados/versión, logout, tokens legacy, upgrade de
-    PBKDF2 a scrypt, tiempos/errores de contraseña, rate limits de
+    evicción de `seen`, bootstrap de `share_sequences` en snapshot, huecos
+    aceptados y `stale_sequence` rechazado, caps de
+    claves/ventanas/shares/participantes, snapshot/restore de campos nuevos;
+  - auth: tokens revocados/versión, logout individual y logout de token
+    legacy que revoca todas las sesiones de la cuenta, tokens legacy,
+    upgrade de PBKDF2 a scrypt, tiempos/errores de contraseña,
+    `auth_material` acotado y sin hashes, rate limits de
     commands/keys/sync con 429 y `Retry-After`;
   - storage: texto plano legacy rechazado por defecto, migración explícita
-    de Raft y outbox, base existente sin clave falla cerrado.
+    de Raft y outbox (con clave existente o `--generate-key`), base existente
+    sin clave falla cerrado, `SDCAL_DATA_ENCRYPTION_KEY_FILE` ausente falla
+    al arrancar sin crear el archivo.
 - Ejecutar `pytest` completo con `/tmp/opencode/sdcal-venv/bin/pytest`.
 - Actualizar `docs/MIGRATION_LOG.md` con la etapa 1.
 
@@ -912,9 +967,16 @@ commitea y se pushea a `origin` antes de comenzar la siguiente.
   fallo/reanudación; los snapshots pequeños siguen siendo compatibles.
 - El FSM y la API aplican las mismas reglas de visibilidad/freebusy, los
   conflictos usan al organizador al editar, el registro y los shares son
-  idempotentes/anti-replay, y los límites acotan el estado.
-- El almacenamiento legacy exige migración explícita y nunca genera una
-  clave nueva sobre datos existentes.
+  idempotentes/anti-replay (con `share_sequences` expuesto para bootstrap y
+  recuperación de `STALE`), y los límites acotan el estado.
+- La autenticación usa un `auth_material` por usuario (sin exponer hashes ni
+  revocaciones ajenas), una sola barrera confirmada por petición de comando,
+  y el logout revoca de forma efectiva: por `jti` en tokens nuevos y
+  revocando todas las sesiones de la cuenta si el token es legacy sin `jti`.
+- El almacenamiento legacy exige migración explícita con clave existente o
+  `--generate-key`, nunca genera una clave nueva sobre datos existentes, y
+  una clave compartida configurada por `SDCAL_DATA_ENCRYPTION_KEY_FILE` que
+  falta hace fallar el arranque en lugar de crearse.
 - `sdcalctl validate` detecta TLS/claves/secretos inválidos; `up-native.sh`
   no regenera la clave con datos existentes, no pasa secretos por `-e` y
   publica en loopback por defecto; Docker/native/systemd/HAProxy tienen
