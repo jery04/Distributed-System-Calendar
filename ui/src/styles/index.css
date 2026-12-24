@@ -110,7 +110,7 @@ button { cursor: pointer; }
 .workspace { min-height: 0; display: grid; grid-template-columns: 256px minmax(0, 1fr); padding: 0 10px 10px 0; }
 .sidebar-collapsed .workspace { grid-template-columns: 0 minmax(0, 1fr); }
 .sidebar-collapsed .sidebar { width: 0; opacity: 0; overflow: hidden; padding-left: 0; padding-right: 0; }
-.sidebar { border-right: 1px solid var(--line-soft); padding: 10px 14px 16px 12px; overflow-y: auto; background: var(--shell); transition: width .18s ease, opacity .18s ease, padding .18s ease; }
+.sidebar { border-right: 0; padding: 10px 14px 16px 12px; overflow-y: auto; background: var(--shell); transition: width .18s ease, opacity .18s ease, padding .18s ease; }
 .create-wrap { position: relative; margin: 2px 0 12px; }
 .create-button { height: 48px; min-width: 126px; border: 0; border-radius: 24px; background: var(--surface-3); color: var(--text); box-shadow: 0 2px 6px rgba(0,0,0,.12); display: flex; align-items: center; gap: 10px; padding: 0 18px; font-weight: 500; }
 .create-button:hover { filter: brightness(1.08); }
@@ -151,13 +151,14 @@ button { cursor: pointer; }
 @keyframes calendar-prev { from { opacity: 0; transform: translateX(-5px); } to { opacity: 1; transform: translateX(0); } }
 .calendar-grid { position: relative; height: 100%; min-height: 0; border-radius: 18px; overflow-y: auto; overflow-x: hidden; background: var(--surface); border: 1px solid var(--line); display: grid; grid-template-columns: 68px repeat(7, minmax(86px,1fr)); grid-template-rows: 62px repeat(24, 64px); }
 .calendar-grid.day-view { grid-template-columns: 68px minmax(0,1fr); }
-.timezone { position: sticky; top: 0; z-index: 18; grid-column: 1; height: 62px; border-right: 1px solid var(--line-soft); border-bottom: 1px solid var(--line); background: var(--surface); color: var(--muted); font-size: 9px; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 8px; }
+.timezone { position: sticky; top: 0; z-index: 18; grid-column: 1; height: 62px; border-right: 0; border-bottom: 1px solid var(--line); background: var(--surface); color: var(--muted); font-size: 9px; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 8px; }
 .day-heading { position: sticky; top: 0; z-index: 17; height: 62px; border-left: 1px solid var(--line-soft); border-bottom: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; }
+.calendar-grid > .day-heading:nth-child(2) { border-left: 0; }
 .day-heading span { color: var(--muted); font-size: 9px; letter-spacing: .05em; }.day-heading b { width: 38px; height: 38px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 400; }.day-heading b.active-date:not(.today) { background: #284266; color: #e3e3e3; }.day-heading b.today { background: var(--accent); color: var(--accent-text); }
 :root[data-theme="light"] .day-heading b.active-date:not(.today) { background: #d3e3fd; color: #0b57d0; }
 .hour-row { grid-column: 1 / -1; display: grid; grid-template-columns: 68px repeat(7, minmax(86px,1fr)); height: 64px; border-bottom: 1px solid var(--line-soft); }
 .day-view .hour-row { grid-template-columns: 68px minmax(0,1fr); }
-.hour-row time { text-align: right; padding: 6px 9px 0 0; color: var(--muted); font-size: 10px; }.hour-cell { border-left: 1px solid var(--line-soft); position: relative; }.hour-cell:hover { background: rgba(168,199,250,.025); }
+.hour-row time { text-align: right; padding: 6px 9px 0 0; color: var(--muted); font-size: 10px; }.hour-row time + .hour-cell { border-left: 0; }.hour-cell { border-left: 1px solid var(--line-soft); position: relative; }.hour-cell:hover { background: rgba(168,199,250,.025); }
 .calendar-event { position: absolute; box-sizing: border-box; overflow: hidden; width: calc((100% - 68px) / 7 - 12px); min-height: 0; z-index: 5; border: 1px solid transparent; border-radius: 9px; background: #8ab4f8; color: #062e6f; text-align: left; padding: 6px 7px; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 3px; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
 .day-view .calendar-event { width: calc(100% - 92px); }
 .calendar-event strong { width: calc(100% - 18px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }.calendar-event span { width: 100%; font-size: 9px; opacity: .78; }
