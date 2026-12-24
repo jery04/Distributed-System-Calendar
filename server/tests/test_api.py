@@ -333,9 +333,10 @@ def test_reserved_system_identity_cannot_register(client):
 
 def test_availability_hides_users_without_a_share(client):
     """Verify that availability hides users without a share."""
+    event_uid = "bob:01J00000000000000000000061"
     body = command("01J00000000000000000000061")
     body["sender_id"] = "bob"
-    body["uid"] = "bob:01J00000000000000000000061"
+    body["uid"] = event_uid
     body["payload"] = {
         "kind": "personal",
         "start": "2026-11-21T10:00:00Z",
@@ -346,10 +347,16 @@ def test_availability_hides_users_without_a_share(client):
     window = "start=2026-11-21T10:00:00Z&end=2026-11-21T11:00:00Z"
     other = client.get(f"/v1/availability?users=bob&{window}", headers=headers())
     own = client.get(f"/v1/availability?users=bob&{window}", headers=headers("bob"))
+    own_excluding_event = client.get(
+        f"/v1/availability?users=bob&{window}&exclude_uid={event_uid}",
+        headers=headers("bob"),
+    )
 
     assert other.status_code == 200
     assert other.json()["users"] == {}
     assert own.json()["users"] == {"bob": "busy"}
+    assert own_excluding_event.status_code == 200
+    assert own_excluding_event.json()["users"] == {"bob": "available"}
 
 
 def test_auth_endpoints_are_rate_limited_per_client(client, monkeypatch):

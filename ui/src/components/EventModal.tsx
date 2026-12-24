@@ -17,7 +17,12 @@ interface Props {
   user: string;
   customCalendars: CustomCalendar[];
   availability: Record<string, "busy" | "available">;
-  checkAvailability: (users: string[], start: string, end: string) => Promise<Record<string, "busy" | "available">>;
+  checkAvailability: (
+    users: string[],
+    start: string,
+    end: string,
+    excludeUid?: string
+  ) => Promise<Record<string, "busy" | "available">>;
   validateParticipant: (user: string) => Promise<boolean>;
   editingEvent: GroupEvent | null;
   onClose: () => void;
@@ -65,7 +70,10 @@ export function EventModal(props: Props) {
     if (!props.open || !start || !end || new Date(start) >= new Date(end)) return;
     let active = true;
     const users = tab === "group" ? Array.from(new Set([props.user, ...participants])) : [props.user];
-    props.checkAvailability(users, new Date(start).toISOString(), new Date(end).toISOString())
+    const excludeUid = props.editingEvent?.organizer === props.user
+      ? props.editingEvent.uid
+      : undefined;
+    props.checkAvailability(users, new Date(start).toISOString(), new Date(end).toISOString(), excludeUid)
       .then((result) => {
         if (active) {
           setCheckedAvailability(result);
@@ -76,7 +84,7 @@ export function EventModal(props: Props) {
         if (active) setAvailabilityWarning("No se pudo consultar la disponibilidad; se verificará al guardar.");
       });
     return () => { active = false; };
-  }, [props.open, props.user, props.checkAvailability, tab, participants, start, end]);
+  }, [props.open, props.user, props.checkAvailability, props.editingEvent?.uid, props.editingEvent?.organizer, tab, participants, start, end]);
 
   const conflicts = (tab === "group" ? [props.user, ...participants] : [props.user])
     .some((candidate) => checkedAvailability[candidate] === "busy");

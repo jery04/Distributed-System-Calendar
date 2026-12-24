@@ -1,5 +1,6 @@
 import { FormEvent, useState } from "react";
 import { login, register } from "../lib/api";
+import { clearUserLocalData } from "../lib/userStorage";
 import type { AuthSession } from "../lib/api";
 
 interface Props {
@@ -21,6 +22,7 @@ export function AuthScreen({ onAuthenticated }: Props) {
       const session = await (mode === "register"
         ? register(userId, password)
         : login(userId, password));
+      if (mode === "register") clearUserLocalData(session.user_id);
       onAuthenticated(session);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Ocurrió un error inesperado.");

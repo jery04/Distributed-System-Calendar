@@ -597,6 +597,8 @@ class CalendarFSM:
             return {"code": 409, "reason": "unknown_event"}
         if event["organizer"] != envelope.sender_id:
             return {"code": 403, "reason": "organizer_only"}
+        if event["kind"] != "group":
+            return {"code": 409, "reason": "poll_not_supported_for_personal_event"}
         sequence_error = self._next_event_sequence(event, envelope.sequence)
         if sequence_error:
             return sequence_error
@@ -742,12 +744,19 @@ class CalendarFSM:
         start: Optional[str] = None,
         end: Optional[str] = None,
         viewer: Optional[str] = None,
+        exclude_uid: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Return the requested users' busy windows for the time range."""
         if (start is None) != (end is None):
             raise ValueError("availability_requires_start_and_end")
         if start is not None and end is not None and not self._valid_window(start, end):
             raise ValueError("invalid_window")
+        if exclude_uid is not None:
+            excluded_event = self.events.get(exclude_uid)
+            if excluded_event is None or (
+                viewer is not None and excluded_event["organizer"] != viewer
+            ):
+                raise ValueError("invalid_excluded_event")
         selected = users if users else sorted(
             set(self.busy)
             | {
@@ -765,7 +774,9 @@ class CalendarFSM:
         result: Dict[str, str] = {}
         for user in selected:
             result[user] = (
-                "busy" if self._is_busy(user, start, end, viewer) else "available"
+                "busy"
+                if self._is_busy(user, start, end, viewer, exclude_uid)
+                else "available"
             )
         return {"users": result, "as_of": self.applied_index}
 
@@ -939,6 +950,7 @@ class CalendarFSM:
         start: Optional[str],
         end: Optional[str],
         viewer: Optional[str] = None,
+        exclude_uid: Optional[str] = None,
     ) -> bool:
         """Determine whether the event blocks the user's availability."""
         can_view_busy_windows = (
@@ -952,7 +964,8 @@ class CalendarFSM:
                 window.get("availability") == "busy"
                 for window in self.busy.get(user, {}).get("windows", [])
             ) or any(
-                self._event_is_busy_for(event, user, viewer)
+                event["uid"] != exclude_uid
+                and self._event_is_busy_for(event, user, viewer)
                 and self._valid_window(
                     event["payload"].get("start"), event["payload"].get("end")
                 )
@@ -960,7 +973,8 @@ class CalendarFSM:
             )
         for event in self.events.values():
             if (
-                not self._event_is_busy_for(event, user, viewer)
+                event["uid"] == exclude_uid
+                or not self._event_is_busy_for(event, user, viewer)
             ):
                 continue
             payload = event["payload"]

@@ -96,6 +96,18 @@ To remove the containers without deleting their data:
 
 Volumes are retained and reused when you run `.\start.ps1` again.
 
+To permanently erase the calendar data stored in the Docker volumes:
+
+```powershell
+.\reset.ps1
+```
+
+Confirm by typing `BORRAR`. This removes the deployment containers, data
+volumes, and Docker network; the next `.\start.ps1` starts with an empty
+calendar. Browser storage is separate from Docker: after a successful new
+registration, the UI also clears cached data for that same user on that
+browser, including custom calendar layers and pending offline commands.
+
 With Bash (Git Bash or WSL), or on Linux/macOS, start the backend with:
 
 ```bash

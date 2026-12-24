@@ -186,7 +186,6 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
   const [date, setDate] = useState(() => new Date());
   const [view, setView] = useState<"Día" | "Semana" | "Mes" | "Año" | "Agenda">("Semana");
   const [navDirection, setNavDirection] = useState<"next" | "prev">("next");
-  const [offline, setOffline] = useState(false);
   const [online, setOnline] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [createMode, setCreateMode] = useState<"personal" | "group">("personal");
@@ -298,7 +297,10 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
     ensureDeviceKeys(user);
     let active = true;
     const refresh = async () => {
-      if (offline) return;
+      if (!navigator.onLine) {
+        if (active) setOnline(false);
+        return;
+      }
       try {
         if (!token) {
           if (active) setOnline(false);
@@ -313,18 +315,23 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
         if (active && activeUser.current === user) setOnline(false);
       }
     };
+    const handleOffline = () => setOnline(false);
+    const handleOnline = () => { void refresh(); };
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
     refresh();
     const timer = window.setInterval(refresh, 5000);
     return () => {
       active = false;
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
       window.clearInterval(timer);
     };
-  }, [offline, token, user]);
+  }, [token, user]);
 
   useEffect(() => {
     let active = true;
     const loadAvailability = async () => {
-      if (offline) return;
       try {
         if (!token) {
           if (active && activeUser.current === user) setAvailabilityMap({});
@@ -350,11 +357,16 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
     };
     loadAvailability();
     return () => { active = false; };
-  }, [offline, selectedFriendUsers, token, date, statusIndex, user]);
+  }, [selectedFriendUsers, token, date, statusIndex, user]);
 
-  const checkAvailability = useCallback(async (users: string[], start: string, end: string) => {
+  const checkAvailability = useCallback(async (
+    users: string[],
+    start: string,
+    end: string,
+    excludeUid?: string
+  ) => {
     if (!token) throw new Error("Configura el token Bearer de este usuario");
-    const result = await availability(users, token, start, end);
+    const result = await availability(users, token, start, end, excludeUid);
     return result.users;
   }, [token]);
 
@@ -444,7 +456,10 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
   const syncNow = async () => {
     if (syncRunning.current) return;
     setOutbox(getOutbox());
-    if (offline) return;
+    if (!navigator.onLine) {
+      setOnline(false);
+      return;
+    }
     if (!token) {
       setOnline(false);
       setSyncError("Inicia sesión para conectar con el backend.");
@@ -620,16 +635,16 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
   };
 
   useEffect(() => {
-    if (offline || !token) return;
+    if (!token) return;
     void syncNow();
     const timer = window.setInterval(() => { void syncNow(); }, 3000);
     return () => window.clearInterval(timer);
-  }, [offline, token, user]);
+  }, [token, user]);
 
   const queueEnvelope = async (envelope: Envelope) => {
     enqueue(envelope);
     setOutbox(getOutbox());
-    if (!offline) await syncNow();
+    await syncNow();
   };
 
   const savePersonal = async (
@@ -817,11 +832,9 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
     <div className={`app-shell ${sidebarOpen ? "" : "sidebar-collapsed"}`}>
       <TopBar
         user={user} lastOpened={lastLogin ? `Últ. vez: ${lastLogin}` : "Últ. vez: sin registros"}
-        offline={offline} view={view} title={title} syncError={syncError}
-        pending={outbox.filter((item) => item.state !== "SENT").length}
-        cursor={cursor} online={online} theme={theme}
+        view={view} title={title} syncError={syncError}
+        online={online} theme={theme}
         onLogout={onLogout}
-        onOffline={setOffline}
         onView={(nextView) => {
           setNavDirection("next");
           setView(nextView);
@@ -831,10 +844,8 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
           setDate(new Date());
         }}
         onMove={moveDate}
-        onSync={syncNow}
         onMenu={() => setSidebarOpen((open) => !open)}
         onTheme={() => setTheme((current) => current === "dark" ? "light" : "dark")}
-        onInspector={() => setInspectorOpen(true)}
       />
       <div className="workspace">
         <Sidebar date={date} events={accessibleEvents} pendingInvitationUids={pendingInvitationUids} busyUsers={selectedFriendUsers} availability={availabilityMap}

@@ -336,6 +336,13 @@ def test_personal_privacy_controls_freebusy_without_hiding_organizer_conflicts()
         ["alice"], "2026-11-21T10:00:00Z", "2026-11-21T11:00:00Z", "alice"
     )
     assert result["users"] == {"alice": "busy"}
+    assert fsm.availability(
+        ["alice"],
+        "2026-11-21T10:00:00Z",
+        "2026-11-21T11:00:00Z",
+        "alice",
+        event["uid"],
+    )["users"] == {"alice": "available"}
     # Sin un calendario compartido, otro usuario no ve ni siquiera el ocupado.
     assert fsm.availability(
         ["alice"], "2026-11-21T10:00:00Z", "2026-11-21T11:00:00Z", "bob"
@@ -398,6 +405,27 @@ def test_organizer_can_close_and_reopen_poll_and_counters_sync():
     reopen["payload"] = {"reask": True}
     assert fsm.apply(reopen)["result"]["state"] == "PROPOSED"
     assert fsm.attendance[proposal["uid"]] == {}
+
+
+def test_personal_event_cannot_be_reopened():
+    fsm = CalendarFSM()
+    event = request()
+    event["payload"] = {"kind": "personal", "title": "Cita personal"}
+    assert fsm.apply(event)["result"]["state"] == "CONFIRMED"
+
+    reopen = request(
+        msg_id="01J00000000000000000000036",
+        sequence=2,
+        uid=event["uid"],
+    )
+    reopen["type"] = "REOPEN"
+    reopen["payload"] = {"reask": True}
+
+    result = fsm.apply(reopen)
+
+    assert result["result"]["reason"] == "poll_not_supported_for_personal_event"
+    assert fsm.events[event["uid"]]["state"] == "CONFIRMED"
+    assert fsm.events[event["uid"]]["sequence"] == 1
 
 
 def test_calendar_share_controls_private_visibility_and_edit_access():

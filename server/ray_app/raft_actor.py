@@ -42,6 +42,7 @@ class ReplicatedState(Protocol):
         start: Optional[str] = None,
         end: Optional[str] = None,
         viewer: Optional[str] = None,
+        exclude_uid: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Return the busy windows of the requested users."""
 
@@ -232,9 +233,10 @@ class RaftReplica:
         start: Optional[str] = None,
         end: Optional[str] = None,
         viewer: Optional[str] = None,
+        exclude_uid: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Return the requested users' busy windows for the time range."""
-        return self.state.availability(users, start, end, viewer)
+        return self.state.availability(users, start, end, viewer, exclude_uid)
 
     def conflicts(
         self,

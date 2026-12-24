@@ -33,6 +33,12 @@ de cada comando. Para probar una invitación entre dos usuarios, use perfiles
 distintos, configure Alice en uno y Bob en el otro, cree la reunión con Bob como
 participante y acepte o rechace desde su perfil.
 
+Al registrar una cuenta nueva, la UI elimina de ese navegador cualquier caché
+local anterior vinculada al mismo identificador (capas personalizadas, eventos
+en caché, cursores de sincronización, claves del dispositivo y comandos offline
+pendientes). Esto evita que datos locales sobrevivan a un borrado del backend y
+se mezclen con una cuenta recién creada con el mismo identificador.
+
 ## Construcción
 
 ```bash
@@ -42,8 +48,10 @@ npm run preview
 
 ## Demostración offline
 
-1. Active el interruptor **Offline** en la barra superior.
+1. Desconecte temporalmente la UI del backend, por ejemplo usando **Offline**
+   en la pestaña Network de las herramientas de desarrollo del navegador.
 2. Cree eventos personales o reuniones de grupo.
 3. Los sobres firmados se almacenan en `localStorage` como outbox pendiente.
-4. Vuelva a conectarse y la aplicación reintentará el outbox automáticamente; también puede pulsar **Sincronizar ahora**.
-5. La aplicación enviará los comandos autenticados a `/v1/commands`, consultará `/v1/sync`, reconciliará el cursor local y mostrará la auditoría en el Inspector distribuido.
+4. Restaure la conexión; la aplicación reintentará el outbox automáticamente.
+5. La aplicación envía los comandos autenticados a `/v1/commands` y consulta
+   `/v1/sync` para reconciliar el cursor local.

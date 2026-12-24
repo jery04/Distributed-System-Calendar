@@ -139,11 +139,18 @@ export async function sync(
   return await response.json() as SyncPage;
 }
 
-export async function availability(users: string[], token: string, start?: string, end?: string) {
+export async function availability(
+  users: string[],
+  token: string,
+  start?: string,
+  end?: string,
+  excludeUid?: string
+) {
   const params = new URLSearchParams();
   if (users.length) params.set("users", users.join(","));
   if (start) params.set("start", start);
   if (end) params.set("end", end);
+  if (excludeUid) params.set("exclude_uid", excludeUid);
   const response = await fetch(`${API_BASE}/v1/availability?${params}`, {
     headers: authHeaders(token)
   });

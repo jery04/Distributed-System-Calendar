@@ -60,7 +60,11 @@ export function EventDetailModal(props: Props) {
     && event.state !== "EXPIRED"
     && (event.state === "PROPOSED" || !response || response === "NEEDS_ACTION");
   const canClosePoll = isOrganizer && event.state === "PROPOSED";
-  const canReopen = isOrganizer && event.state !== "PROPOSED" && event.state !== "CANCELLED" && event.state !== "EXPIRED";
+  const canReopen = isOrganizer
+    && event.kind === "group"
+    && event.state !== "PROPOSED"
+    && event.state !== "CANCELLED"
+    && event.state !== "EXPIRED";
   const canEditEvent = props.canEdit && event.state !== "CANCELLED" && event.state !== "EXPIRED";
   const canDeleteEvent = props.canEdit && event.kind === "personal" && event.state !== "CANCELLED";
   const canCancelEvent = props.canEdit && event.kind === "group" && event.state !== "CANCELLED";

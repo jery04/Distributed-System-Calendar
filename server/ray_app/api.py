@@ -611,16 +611,20 @@ if app is not None:
         users: Optional[str] = None,
         start: Optional[str] = None,
         end: Optional[str] = None,
+        exclude_uid: Optional[str] = None,
         user_id: str = Depends(authenticated_user),
     ):
         """Return the requested users' busy windows for the time range."""
         selected = [user for user in users.split(",") if user] if users else [user_id]
         cluster = get_cluster()
+        query_args = (selected, start, end, user_id)
+        if exclude_uid is not None:
+            query_args += (exclude_uid,)
         try:
             if cluster is not None:
-                return cluster.availability(selected, start, end, user_id)
+                return cluster.availability(*query_args)
             return resolve(
-                call_coordinator("availability", selected, start, end, user_id)
+                call_coordinator("availability", *query_args)
             )
         except ValueError as exc:
             raise HTTPException(

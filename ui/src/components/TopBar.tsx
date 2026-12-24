@@ -1,40 +1,31 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, LogOut, Menu, Moon, RefreshCw, Sun } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, LogOut, Menu, Moon, Sun } from "lucide-react";
 
 interface Props {
   user: string;
   lastOpened: string;
-  offline: boolean;
   view: "Día" | "Semana" | "Mes" | "Año" | "Agenda";
   title: string;
   syncError: string;
-  pending: number;
-  cursor: number;
   online: boolean;
   theme: "dark" | "light";
   onLogout: () => void;
-  onOffline: (value: boolean) => void;
   onView: (value: "Día" | "Semana" | "Mes" | "Año" | "Agenda") => void;
   onToday: () => void;
   onMove: (direction: -1 | 1) => void;
-  onSync: () => void;
   onMenu: () => void;
   onTheme: () => void;
-  onInspector: () => void;
 }
 
 export function TopBar(props: Props) {
-  const [networkOpen, setNetworkOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [viewOpen, setViewOpen] = useState(false);
-  const networkRef = useRef<HTMLDivElement>(null);
   const accountRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const close = (event: MouseEvent) => {
       const target = event.target as Node;
-      if (!networkRef.current?.contains(target)) setNetworkOpen(false);
       if (!accountRef.current?.contains(target)) setAccountOpen(false);
       if (!viewRef.current?.contains(target)) setViewOpen(false);
     };
@@ -59,7 +50,9 @@ export function TopBar(props: Props) {
 
       <div className="network-controls">
         <div className="popover-anchor" ref={viewRef}>
-          <button className="view-pill" onClick={() => setViewOpen((open) => !open)}>{props.view}<ChevronDown size={14} /></button>
+          <button className="view-pill" onClick={() => setViewOpen((open) => !open)}>
+            <span>{props.view}</span><ChevronDown size={14} />
+          </button>
           {viewOpen && <div className="top-popover view-popover">
             {(["Día", "Semana", "Mes", "Año", "Agenda"] as const).map((view) => (
               <button key={view} className={props.view === view ? "selected" : ""} onClick={() => { props.onView(view); setViewOpen(false); }}>{view}</button>
@@ -67,16 +60,13 @@ export function TopBar(props: Props) {
           </div>}
         </div>
 
-        <div className="popover-anchor" ref={networkRef}>
-          <button className={`network-pill ${props.offline ? "offline" : ""}`} onClick={() => setNetworkOpen((open) => !open)}>
-            <span className="status-dot" />{props.offline ? "Offline" : props.online ? "Online" : "Sin red"}{props.pending > 0 && <b>{props.pending}</b>}
-          </button>
-          {networkOpen && <div className="top-popover network-popover">
-            <div className="popover-heading"><span>Estado distribuido</span><small>sync #{props.cursor}</small></div>
-            <label className="switch-row"><span><strong>Modo offline</strong><small>Acumular en el Outbox</small></span><input type="checkbox" checked={props.offline} onChange={(e) => props.onOffline(e.target.checked)} /></label>
-            <button className="popover-action" onClick={props.onSync}><RefreshCw size={15} /> Sincronizar ahora</button>
-            <button className="popover-action" onClick={props.onInspector}>Abrir inspector técnico</button>
-          </div>}
+        <div
+          className={`network-pill ${props.online ? "" : "offline"}`}
+          role="status"
+          aria-label={props.online ? "Estado: Online" : "Estado: Offline"}
+          title={props.syncError || undefined}
+        >
+          <span className="status-dot" />{props.online ? "Online" : "Offline"}
         </div>
 
         <button className="icon-button theme-button" aria-label="Cambiar tema" onClick={props.onTheme}>

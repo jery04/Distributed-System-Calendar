@@ -65,9 +65,10 @@ class CalendarState:
         start: Optional[str] = None,
         end: Optional[str] = None,
         viewer: Optional[str] = None,
+        exclude_uid: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Return the requested users' busy windows for the time range."""
-        return self.fsm.availability(users, start, end, viewer)
+        return self.fsm.availability(users, start, end, viewer, exclude_uid)
 
     def conflicts(
         self,

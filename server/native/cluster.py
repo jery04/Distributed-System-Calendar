@@ -350,11 +350,12 @@ class NativeRaftCluster:
         start: Optional[str] = None,
         end: Optional[str] = None,
         viewer: Optional[str] = None,
+        exclude_uid: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Compute availability from one leader snapshot locally."""
         snapshot = self.snapshot()
         return _run_calendar_query(
-            snapshot, "availability", (users, start, end, viewer)
+            snapshot, "availability", (users, start, end, viewer, exclude_uid)
         )
 
     def conflicts(
