@@ -126,10 +126,7 @@ export function ShareCalendarModal(props: Props) {
             <option value="edit">Realizar cambios</option>
             <option value="freebusy">Ver solo disponibilidad (ocupado/disponible)</option>
           </select>
-          <p>{permissionDescription[permission]}</p>
-          <small className="share-local-note">
-            Los permisos se sincronizan con el servidor y se aplican al calendario de cada usuario.
-          </small>
+          <p className="share-permission-description">{permissionDescription[permission]}</p>
         </div>
         <footer>
           <button className="subtle-button" onClick={props.onClose}>Cancelar</button>

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { CSSProperties } from "react";
-import { CalendarDays, ChevronLeft, ChevronRight, Plus, Search, Share2, Trash2, User, Users, X } from "lucide-react";
+import { CalendarDays, Check, ChevronLeft, ChevronRight, Plus, Search, Share2, Trash2, User, Users, X } from "lucide-react";
 import type { CalendarShare, CalendarSharePermission, CustomCalendar, GroupEvent, SharedCalendarId } from "../types/protocol";
 import { ShareCalendarModal } from "./ShareCalendarModal";
 import { CreateCalendarModal } from "./CreateCalendarModal";
@@ -21,6 +21,18 @@ function formatInvitationStart(value?: string) {
   const date = new Date(value.replace(" ", "T"));
   if (Number.isNaN(date.getTime())) return "Fecha no válida";
   return `${invitationDateFormatter.format(date)} ${invitationTimeFormatter.format(date)}`;
+}
+
+function LayerCheckboxIndicator({ checked, color = "var(--accent)" }: { checked: boolean; color?: string }) {
+  return (
+    <span
+      className="layer-checkbox-indicator"
+      aria-hidden="true"
+      style={{ borderColor: checked ? color : undefined, backgroundColor: checked ? color : "transparent" }}
+    >
+      {checked && <Check size={11} strokeWidth={3.25} />}
+    </span>
+  );
 }
 
 interface Props {
@@ -156,7 +168,11 @@ export function Sidebar(props: Props) {
           </button>
         </div>
         <div className="calendar-layer-row">
-          <label><input type="checkbox" checked={props.personalVisible} onChange={(e) => props.onPersonalVisible(e.target.checked)} /> Mi calendario personal</label>
+          <label className="custom-checkbox-row">
+            <input type="checkbox" checked={props.personalVisible} onChange={(e) => props.onPersonalVisible(e.target.checked)} />
+            <LayerCheckboxIndicator checked={props.personalVisible} />
+            Mi calendario personal
+          </label>
           <button
             type="button"
             className={`share-calendar-button ${existingShare && shareCalendar === "personal" ? "has-shares" : ""}`}
@@ -166,7 +182,11 @@ export function Sidebar(props: Props) {
           ><Share2 size={15} /></button>
         </div>
         <div className="calendar-layer-row">
-          <label><input type="checkbox" checked={props.groupVisible} onChange={(e) => props.onGroupVisible(e.target.checked)} /> Reuniones de grupo</label>
+          <label className="custom-checkbox-row">
+            <input type="checkbox" checked={props.groupVisible} onChange={(e) => props.onGroupVisible(e.target.checked)} />
+            <LayerCheckboxIndicator checked={props.groupVisible} />
+            Reuniones de grupo
+          </label>
           <button
             type="button"
             className={`share-calendar-button ${props.shares.some((share) => share.owner === props.currentUser && share.calendar === "group") ? "has-shares" : ""}`}
@@ -177,18 +197,13 @@ export function Sidebar(props: Props) {
         </div>
         {props.customCalendars.map((calendar) => (
           <div className="calendar-layer-row custom-calendar-row" key={calendar.id}>
-            <label>
+            <label className="custom-checkbox-row">
               <input
                 type="checkbox"
                 checked={calendar.visible}
                 onChange={() => props.onToggleCustomCalendar(calendar.id)}
-                style={{
-                  "--calendar-color": calendar.color,
-                  "--calendar-check-color": "#ffffff",
-                  borderColor: calendar.color,
-                  backgroundColor: calendar.visible ? calendar.color : "transparent"
-                } as CSSProperties}
               />
+              <LayerCheckboxIndicator checked={calendar.visible} color={calendar.color} />
               {calendar.name}
             </label>
             <div className="custom-calendar-actions">
@@ -213,7 +228,11 @@ export function Sidebar(props: Props) {
             </div>
           </div>
         ))}
-        <label><input type="checkbox" checked={props.showCancelled} onChange={(e) => props.onShowCancelled(e.target.checked)} /> Mostrar cancelados / expirados</label>
+        <label className="custom-checkbox-row">
+          <input type="checkbox" checked={props.showCancelled} onChange={(e) => props.onShowCancelled(e.target.checked)} />
+          <LayerCheckboxIndicator checked={props.showCancelled} />
+          Mostrar cancelados / expirados
+        </label>
       </section>
 
       <section className="calendar-layers">
@@ -224,19 +243,25 @@ export function Sidebar(props: Props) {
           <label className="friend-row" key={user}>
             <input
               type="checkbox"
+              className="friend-checkbox"
               checked={props.busyUsers.includes(user)}
               onChange={() => toggleUser(user)}
+            />
+            <span
+              className="friend-checkbox-indicator"
+              aria-hidden="true"
               style={{
-                "--calendar-check-color": "#17212f",
                 borderColor: props.sharedCalendarColors[user],
                 backgroundColor: props.busyUsers.includes(user)
                   ? props.sharedCalendarColors[user]
                   : "transparent"
               } as CSSProperties}
-            />
+            >
+              {props.busyUsers.includes(user) && <Check size={11} strokeWidth={3.25} />}
+            </span>
             {user}
-            <small className={`availability-state ${props.availability[user] ?? "unknown"}`}>
-              {props.availability[user] ?? "sin datos"}
+            <small className={`availability-state ${props.busyUsers.includes(user) ? "available" : "unknown"}`}>
+              {props.busyUsers.includes(user) ? "Visible" : "Oculto"}
             </small>
           </label>
         ))}

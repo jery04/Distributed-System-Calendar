@@ -412,6 +412,53 @@ button { cursor: pointer; }
 .calendar-event.preview-event span { font-size: 9px; }
 .calendar-layers .calendar-layer-row { min-height: 31px; display: flex; align-items: center; gap: 4px; }
 .calendar-layers .calendar-layer-row label { min-width: 0; flex: 1; }
+.calendar-layers .custom-checkbox-row { position: relative; cursor: pointer; }
+.calendar-layers .custom-checkbox-row input[type="checkbox"] {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  opacity: 0;
+  pointer-events: none;
+}
+.layer-checkbox-indicator {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid var(--muted);
+  border-radius: 50%;
+  color: #17212f;
+  line-height: 1;
+}
+.custom-checkbox-row input:focus-visible + .layer-checkbox-indicator {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.calendar-layers .friend-row { position: relative; cursor: pointer; }
+.calendar-layers .friend-checkbox {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  opacity: 0;
+  pointer-events: none;
+}
+.friend-checkbox-indicator {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid var(--muted);
+  border-radius: 50%;
+  color: #17212f;
+  line-height: 1;
+}
+.friend-checkbox:focus-visible + .friend-checkbox-indicator {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .calendar-layers input[type="checkbox"] {
   appearance: none;
   width: 15px;
@@ -774,10 +821,10 @@ button { cursor: pointer; }
   background: var(--surface-2);
   color: var(--text);
 }
-.share-modal-body p { margin: -2px 0 0; color: var(--text); font-size: 11px; }
-.share-local-note {
-  margin-top: 3px;
+.share-permission-description {
+  margin: 1px 0 0;
   padding: 9px 10px;
+  border: 1px solid var(--line-soft);
   border-radius: 9px;
   background: var(--surface-2);
   color: var(--muted);
