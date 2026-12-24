@@ -70,12 +70,23 @@ function loadStoredEvents(user: string): GroupEvent[] {
 function isStoredShare(value: unknown): value is CalendarShare {
   if (typeof value !== "object" || value === null) return false;
   const share = value as Partial<CalendarShare>;
+  const permissions = share.permissions;
+  const validPermissions = permissions === undefined || (
+    typeof permissions === "object"
+    && permissions !== null
+    && !Array.isArray(permissions)
+    && Object.values(permissions).every((permission) =>
+      permission === "freebusy" || permission === "details" || permission === "edit"
+    )
+  );
   return (
     typeof share.owner === "string" &&
     typeof share.calendar === "string" &&
     Array.isArray(share.users) &&
     share.users.every((candidate) => typeof candidate === "string") &&
-    (share.permission === "freebusy" ||
+    validPermissions &&
+    (share.permission === undefined ||
+      share.permission === "freebusy" ||
       share.permission === "details" ||
       share.permission === "edit")
   );
@@ -387,20 +398,35 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
   const saveCalendarShare = async (
     calendar: SharedCalendarId,
     users: string[],
-    permission: CalendarSharePermission
+    permissions: Record<string, CalendarSharePermission>
   ) => {
+    const normalizedPermissions = Object.fromEntries(users.map((recipient) => [
+      recipient,
+      permissions[recipient] ?? "details"
+    ]));
+    localStorage.setItem(
+      `${SHARES_KEY}:${user}`,
+      JSON.stringify(
+        users.length
+          ? [
+              ...calendarShares.filter((share) => share.owner !== user || share.calendar !== calendar),
+              { owner: user, calendar, users, permissions: normalizedPermissions }
+            ]
+          : calendarShares.filter((share) => share.owner !== user || share.calendar !== calendar)
+      )
+    );
     setCalendarShares((current) => {
       const withoutCurrent = current.filter(
         (share) => share.owner !== user || share.calendar !== calendar
       );
       return users.length
-        ? [...withoutCurrent, { owner: user, calendar, users, permission }]
+        ? [...withoutCurrent, { owner: user, calendar, users, permissions: normalizedPermissions }]
         : withoutCurrent;
     });
     const envelope = await buildEnvelope("SHARE_CALENDAR", `${user}:calendar:${calendar}`, 1, {
       calendar,
       users,
-      permission
+      permissions
     });
     await queueEnvelope(envelope);
   };
@@ -432,7 +458,7 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
       (share) => share.owner === user && share.calendar === id
     );
     if (calendarShare) {
-      void saveCalendarShare(id, [], calendarShare.permission).catch((error: unknown) => {
+      void saveCalendarShare(id, [], {}).catch((error: unknown) => {
         setSyncError(error instanceof Error ? error.message : String(error));
       });
     }
@@ -561,20 +587,42 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
         const users = Array.isArray(envelope.payload.users)
           ? envelope.payload.users.filter((candidate): candidate is string => typeof candidate === "string")
           : [];
-        const permission = envelope.payload.permission;
+        const rawPermissions = envelope.payload.permissions;
+        const permissions = rawPermissions && typeof rawPermissions === "object" && !Array.isArray(rawPermissions)
+          ? Object.fromEntries(Object.entries(rawPermissions).filter(([, permission]) =>
+              permission === "freebusy" || permission === "details" || permission === "edit"
+            )) as Record<string, CalendarSharePermission>
+          : {};
+        const legacyPermission = envelope.payload.permission;
+        const resolvedPermissions = users.reduce<Record<string, CalendarSharePermission>>((result, recipient) => {
+          result[recipient] = permissions[recipient]
+            ?? (legacyPermission === "freebusy" || legacyPermission === "details" || legacyPermission === "edit"
+              ? legacyPermission
+              : "details");
+          return result;
+        }, {});
         const withoutCurrent = reconciledShares.filter(
           (share) => share.owner !== envelope.sender_id || share.calendar !== calendar
         );
-        if (users.length && (permission === "freebusy" || permission === "details" || permission === "edit")) {
+        if (users.length) {
           withoutCurrent.push({
             owner: envelope.sender_id,
             calendar,
             users,
-            permission
+            permissions: resolvedPermissions
           });
         }
         reconciledShares.splice(0, reconciledShares.length, ...withoutCurrent);
       }
+      const normalizedShares = reconciledShares.map((share) => {
+        if (!share.permissions) return share;
+        const permissions = Object.fromEntries(
+          share.users
+            .filter((recipient) => share.permissions?.[recipient])
+            .map((recipient) => [recipient, share.permissions![recipient]])
+        );
+        return { ...share, permissions };
+      });
       const pendingEvents: GroupEvent[] = pendingItems
         .filter((item) => item.envelope.type === "REQUEST")
         .map(({ envelope }): GroupEvent => {
@@ -609,7 +657,7 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
       setEvents(reconciledEvents);
       setAttendance(serverAttendance);
       setCounters(serverCounters);
-      setCalendarShares(reconciledShares);
+      setCalendarShares(normalizedShares);
       for (const { envelope } of pendingItems.filter(({ envelope }) => envelope.type === "REPLY")) {
         const partstat = String(envelope.payload.partstat ?? "");
         setAttendance((current) => ({
@@ -806,7 +854,7 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
       share.owner === currentDetailEvent.organizer
       && (share.calendar === currentDetailEvent.kind
         || share.calendar === currentDetailEvent.payload.calendar_id)
-      && share.permission === "edit"
+      && (share.permissions?.[user] ?? share.permission) === "edit"
       && share.users.includes(user)
     )
   ));

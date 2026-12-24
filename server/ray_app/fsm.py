@@ -54,6 +54,22 @@ def event_calendar_shares(
     ]
 
 
+def share_permission_for_user(
+    share: Dict[str, Any],
+    user_id: str,
+) -> Optional[str]:
+    """Get the permission assigned to one recipient in a calendar share."""
+    if user_id not in share.get("users", []):
+        return None
+    permissions = share.get("permissions")
+    if isinstance(permissions, dict):
+        permission = permissions.get(user_id)
+        if permission in ("freebusy", "details", "edit"):
+            return permission
+    permission = share.get("permission")
+    return permission if permission in ("freebusy", "details", "edit") else None
+
+
 def freebusy_event_view_for_user(
     event: Dict[str, Any],
     user_id: str,
@@ -72,8 +88,7 @@ def freebusy_event_view_for_user(
     if not isinstance(start, str) or not isinstance(end, str):
         return None
     if not any(
-        user_id in share.get("users", [])
-        and share.get("permission") == "freebusy"
+        share_permission_for_user(share, user_id) == "freebusy"
         for share in event_calendar_shares(event, calendar_shares)
     ):
         return None
@@ -709,15 +724,26 @@ class CalendarFSM:
         calendar = envelope.payload.get("calendar")
         users = envelope.payload.get("users")
         permission = envelope.payload.get("permission")
+        permissions = envelope.payload.get("permissions")
         if not isinstance(calendar, str) or not calendar.strip():
             return {"code": 422, "reason": "invalid_calendar"}
         if not isinstance(users, list) or any(
             not isinstance(user, str) or not user.strip() for user in users
         ):
             return {"code": 422, "reason": "invalid_share_users"}
-        if permission not in ("freebusy", "details", "edit"):
-            return {"code": 422, "reason": "invalid_share_permission"}
         recipients = list(dict.fromkeys(users))
+        if permissions is not None:
+            if not isinstance(permissions, dict):
+                return {"code": 422, "reason": "invalid_share_permissions"}
+            if set(permissions) != set(recipients):
+                return {"code": 422, "reason": "invalid_share_permissions"}
+            if any(
+                value not in ("freebusy", "details", "edit")
+                for value in permissions.values()
+            ):
+                return {"code": 422, "reason": "invalid_share_permissions"}
+        elif permission not in ("freebusy", "details", "edit"):
+            return {"code": 422, "reason": "invalid_share_permission"}
         if envelope.sender_id in recipients:
             return {"code": 422, "reason": "cannot_share_with_self"}
         owner_shares = self.calendar_shares.setdefault(envelope.sender_id, {})
@@ -728,7 +754,8 @@ class CalendarFSM:
         else:
             owner_shares[calendar] = {
                 "users": recipients,
-                "permission": permission,
+                "permission": permission if permission in ("freebusy", "details", "edit") else "details",
+                **({"permissions": copy.deepcopy(permissions)} if permissions is not None else {}),
             }
         return {
             "ok": True,
@@ -1101,8 +1128,7 @@ class CalendarFSM:
             and viewer != user
             and event["organizer"] == user
             and not any(
-                viewer in share.get("users", [])
-                and share.get("permission") in ("freebusy", "details", "edit")
+                share_permission_for_user(share, viewer) in ("freebusy", "details", "edit")
                 for share in event_calendar_shares(event, self.calendar_shares)
             )
         ):
@@ -1137,8 +1163,7 @@ class CalendarFSM:
         if owner == viewer:
             return True
         return any(
-            viewer in share.get("users", [])
-            and share.get("permission") in ("freebusy", "details", "edit")
+                share_permission_for_user(share, viewer) in ("freebusy", "details", "edit")
             for share in self.calendar_shares.get(owner, {}).values()
         )
 
@@ -1155,14 +1180,12 @@ class CalendarFSM:
             return True
         shares = event_calendar_shares(event, self.calendar_shares)
         if any(
-            user_id in share.get("users", [])
-            and share.get("permission") == "freebusy"
+            share_permission_for_user(share, user_id) == "freebusy"
             for share in shares
         ):
             return False
         return event.get("visibility", "private") == "public" or any(
-            user_id in share.get("users", [])
-            and share.get("permission") in ("details", "edit")
+            share_permission_for_user(share, user_id) in ("details", "edit")
             for share in shares
         )
 
@@ -1172,8 +1195,7 @@ class CalendarFSM:
             return True
         return bool(
             any(
-                user_id in share.get("users", [])
-                and share.get("permission") == "edit"
+                share_permission_for_user(share, user_id) == "edit"
                 for share in event_calendar_shares(event, self.calendar_shares)
             )
         )
@@ -1188,6 +1210,11 @@ class CalendarFSM:
                     share["users"] if owner == user_id else [user_id]
                 ),
                 "permission": share["permission"],
+                **(
+                    {"permissions": copy.deepcopy(share["permissions"])}
+                    if isinstance(share.get("permissions"), dict)
+                    else {}
+                ),
             }
             for owner, calendars in self.calendar_shares.items()
             for calendar, share in calendars.items()

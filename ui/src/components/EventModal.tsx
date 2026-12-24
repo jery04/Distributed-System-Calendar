@@ -118,14 +118,6 @@ export function EventModal(props: Props) {
 
   const changeTab = (mode: "personal" | "group") => {
     setTab(mode);
-    setVisibility("private");
-    setAvailability("busy");
-    setHideFromFreebusy(false);
-    setRule("ALL");
-    setParticipants([]);
-    setParticipantDraft("");
-    setParticipantPickerOpen(false);
-    setParticipantError("");
   };
 
   const addParticipant = async (value = participantDraft) => {

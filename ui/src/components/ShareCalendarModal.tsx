@@ -9,22 +9,16 @@ interface Props {
   currentUser: string;
   users: string[];
   initialUsers: string[];
-  initialPermission: CalendarSharePermission;
+  initialPermissions: Record<string, CalendarSharePermission>;
   validateUser: (user: string) => Promise<boolean>;
   onClose: () => void;
-  onSave: (users: string[], permission: CalendarSharePermission) => void;
+  onSave: (users: string[], permissions: Record<string, CalendarSharePermission>) => void;
 }
-
-const permissionDescription: Record<CalendarSharePermission, string> = {
-  freebusy: "Solo verá cuándo estás ocupado, sin detalles de los eventos.",
-  details: "Podrá ver los títulos y descripciones de tus eventos.",
-  edit: "Podrá editar y cancelar eventos existentes."
-};
 
 export function ShareCalendarModal(props: Props) {
   const [query, setQuery] = useState("");
   const [selectedUsers, setSelectedUsers] = useState<string[]>([]);
-  const [permission, setPermission] = useState<CalendarSharePermission>("details");
+  const [permissions, setPermissions] = useState<Record<string, CalendarSharePermission>>({});
   const [userError, setUserError] = useState("");
   const [checkingUser, setCheckingUser] = useState(false);
   const previousDialog = useRef({ open: props.open, calendar: props.calendar });
@@ -36,10 +30,10 @@ export function ShareCalendarModal(props: Props) {
     if (!shouldInitialize) return;
     setQuery("");
     setSelectedUsers(props.initialUsers);
-    setPermission(props.initialPermission);
+    setPermissions(props.initialPermissions);
     setUserError("");
     setCheckingUser(false);
-  }, [props.open, props.calendar, props.initialUsers, props.initialPermission]);
+  }, [props.open, props.calendar, props.initialUsers, props.initialPermissions]);
 
   if (!props.open || !props.calendar) return null;
 
@@ -57,6 +51,7 @@ export function ShareCalendarModal(props: Props) {
         return;
       }
       setSelectedUsers((current) => current.includes(user) ? current : [...current, user]);
+      setPermissions((current) => ({ ...current, [user]: current[user] ?? "details" }));
       setQuery("");
     } catch (error) {
       setUserError(error instanceof Error ? error.message : "No se pudo verificar el usuario.");
@@ -103,34 +98,54 @@ export function ShareCalendarModal(props: Props) {
           )}
           <div className="share-user-chips" aria-label="Usuarios añadidos">
             {selectedUsers.map((user) => (
-              <span className="participant-chip" key={user}>
-                {user}
+              <div className="share-user-row" key={user}>
+                <span>{user}</span>
+                <select
+                  aria-label={`Permiso para ${user}`}
+                  value={permissions[user] ?? "details"}
+                  onChange={(event) => setPermissions((current) => ({
+                    ...current,
+                    [user]: event.target.value as CalendarSharePermission
+                  }))}
+                >
+                  <option value="details">Ver detalles</option>
+                  <option value="edit">Realizar cambios</option>
+                  <option value="freebusy">Solo disponibilidad</option>
+                </select>
                 <button
                   type="button"
                   aria-label={`Quitar a ${user}`}
-                  onClick={() => setSelectedUsers((current) => current.filter((item) => item !== user))}
+                  onClick={() => {
+                    setSelectedUsers((current) => current.filter((item) => item !== user));
+                    setPermissions((current) => {
+                      const next = { ...current };
+                      delete next[user];
+                      return next;
+                    });
+                  }}
                 >
                   <X size={13} />
                 </button>
-              </span>
+              </div>
             ))}
-            {selectedUsers.length === 0 && <span className="empty">Aún no has añadido a nadie</span>}
           </div>
-          <label htmlFor="share-permission">Permiso para las personas seleccionadas</label>
-          <select
-            id="share-permission"
-            value={permission}
-            onChange={(event) => setPermission(event.target.value as CalendarSharePermission)}
-          >
-            <option value="details">Ver los detalles de los eventos</option>
-            <option value="edit">Realizar cambios</option>
-            <option value="freebusy">Ver solo disponibilidad (ocupado/disponible)</option>
-          </select>
-          <p className="share-permission-description">{permissionDescription[permission]}</p>
+          <p className="share-permission-description">
+            {selectedUsers.length === 0
+              ? "Aún no has añadido a nadie"
+              : "Configura el acceso de forma individual. El permiso afecta únicamente a ese usuario."}
+          </p>
         </div>
         <footer>
           <button className="subtle-button" onClick={props.onClose}>Cancelar</button>
-          <button className="primary-button" onClick={() => props.onSave(selectedUsers, permission)}>Guardar</button>
+          <button
+            className="primary-button"
+            onClick={() => props.onSave(
+              selectedUsers,
+              Object.fromEntries(selectedUsers.map((user) => [user, permissions[user] ?? "details"]))
+            )}
+          >
+            Guardar
+          </button>
         </footer>
       </section>
     </div>

@@ -59,7 +59,7 @@ interface Props {
   sharedCalendarColors: Record<string, string>;
   shares: CalendarShare[];
   validateUser: (user: string) => Promise<boolean>;
-  onSaveCalendarShare: (calendar: SharedCalendarId, users: string[], permission: CalendarSharePermission) => void;
+  onSaveCalendarShare: (calendar: SharedCalendarId, users: string[], permissions: Record<string, CalendarSharePermission>) => void;
   customCalendars: CustomCalendar[];
   onAddCustomCalendar: (calendar: { name: string; color: string; visibility: "private" | "public" }) => void;
   onToggleCustomCalendar: (id: string) => void;
@@ -283,12 +283,22 @@ export function Sidebar(props: Props) {
         currentUser={props.currentUser}
         users={props.shareUsers}
         initialUsers={existingShare?.users ?? emptyUsers}
-        initialPermission={existingShare?.permission ?? "details"}
+        initialPermissions={
+          Object.fromEntries((existingShare?.users ?? []).map((item) => [
+            item,
+            existingShare?.permissions?.[item]
+              ?? (existingShare?.permission === "freebusy"
+                || existingShare?.permission === "details"
+                || existingShare?.permission === "edit"
+                ? existingShare.permission
+                : "details")
+          ]))
+        }
         validateUser={props.validateUser}
         onClose={() => setShareCalendar(null)}
-        onSave={(users, permission) => {
+        onSave={(users, permissions) => {
           if (!shareCalendar) return;
-          props.onSaveCalendarShare(shareCalendar, users, permission);
+          props.onSaveCalendarShare(shareCalendar, users, permissions);
           setShareCalendar(null);
         }}
       />

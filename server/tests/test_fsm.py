@@ -488,6 +488,90 @@ def test_calendar_share_controls_private_visibility_and_edit_access():
     assert fsm.events[event["uid"]]["state"] == "CANCELLED"
 
 
+def test_calendar_share_removes_recipient_access():
+    """Removing a recipient revokes their calendar access immediately."""
+    fsm = CalendarFSM()
+    share = request()
+    share["type"] = "SHARE_CALENDAR"
+    share["uid"] = "alice:calendar:personal"
+    share["payload"] = {
+        "calendar": "personal",
+        "users": ["bob", "patricia"],
+        "permissions": {"bob": "edit", "patricia": "details"},
+    }
+    assert fsm.apply(share)["code"] == 200
+
+    share["msg_id"] = "01J00000000000000000000037"
+    share["payload"] = {
+        "calendar": "personal",
+        "users": ["patricia"],
+        "permissions": {"patricia": "details"},
+    }
+    assert fsm.apply(share)["code"] == 200
+
+    bob_share = fsm.sync_for("bob")["snapshot"]["calendar_shares"]
+    patricia_share = fsm.sync_for("patricia")["snapshot"]["calendar_shares"]
+    assert all(share["calendar"] != "personal" for share in bob_share)
+    assert any(share["calendar"] == "personal" for share in patricia_share)
+
+
+def test_calendar_share_supports_per_user_permissions():
+    """Each recipient can have a different calendar permission."""
+    fsm = CalendarFSM()
+    share = request()
+    share["type"] = "SHARE_CALENDAR"
+    share["uid"] = "alice:calendar:personal"
+    share["payload"] = {
+        "calendar": "personal",
+        "users": ["bob", "patricia"],
+        "permissions": {
+            "bob": "edit",
+            "patricia": "details",
+        },
+    }
+    assert fsm.apply(share)["code"] == 200
+
+    event = request(msg_id="01J00000000000000000000036")
+    event["payload"] = {
+        "kind": "personal",
+        "title": "Privado",
+        "start": "2026-11-21T10:00:00Z",
+        "end": "2026-11-21T11:00:00Z",
+        "visibility": "private",
+    }
+    fsm.apply(event)
+
+    bob_update = request(
+        msg_id="01J00000000000000000000037",
+        sender="bob",
+        sequence=2,
+        uid=event["uid"],
+    )
+    bob_update["payload"] = {
+        "kind": "personal",
+        "title": "Editado por Bob",
+        "start": "2026-11-21T12:00:00Z",
+        "end": "2026-11-21T13:00:00Z",
+        "visibility": "private",
+    }
+    assert fsm.apply(bob_update)["code"] == 200
+
+    patricia_update = request(
+        msg_id="01J00000000000000000000038",
+        sender="patricia",
+        sequence=2,
+        uid=event["uid"],
+    )
+    patricia_update["payload"] = {
+        "kind": "personal",
+        "title": "Intento de Patricia",
+        "start": "2026-11-21T14:00:00Z",
+        "end": "2026-11-21T15:00:00Z",
+        "visibility": "private",
+    }
+    assert fsm.apply(patricia_update)["code"] == 403
+
+
 def test_custom_calendar_share_controls_event_visibility_and_edit_access():
     """Verify that custom calendar share controls event visibility and edit access."""
     fsm = CalendarFSM()

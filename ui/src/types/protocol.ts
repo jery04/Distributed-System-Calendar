@@ -11,7 +11,8 @@ export interface CalendarShare {
   owner: string;
   calendar: SharedCalendarId;
   users: string[];
-  permission: CalendarSharePermission;
+  permission?: CalendarSharePermission;
+  permissions?: Record<string, CalendarSharePermission>;
 }
 
 export interface CustomCalendar {

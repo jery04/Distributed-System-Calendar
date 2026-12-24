@@ -18,6 +18,7 @@ from .fsm import (
     event_calendar_shares,
     event_view_for_user,
     freebusy_event_view_for_user,
+    share_permission_for_user,
 )
 from .auth import (
     AuthenticationNotConfigured,
@@ -125,14 +126,12 @@ def _can_view_event(
         return True
     shares = event_calendar_shares(event, calendar_shares)
     if any(
-        user_id in share.get("users", [])
-        and share.get("permission") == "freebusy"
+        share_permission_for_user(share, user_id) == "freebusy"
         for share in shares
     ):
         return False
     return event.get("visibility", "private") == "public" or any(
-        user_id in share.get("users", [])
-        and share.get("permission") in ("details", "edit")
+        share_permission_for_user(share, user_id) in ("details", "edit")
         for share in shares
     )
 
@@ -520,6 +519,26 @@ if app is not None:
                                 "user_id": candidate,
                             },
                         )
+            permissions = payload.get("permissions")
+            if permissions is not None:
+                if not isinstance(permissions, dict):
+                    raise HTTPException(
+                        status_code=422,
+                        detail={"reason": "invalid_share_permissions"},
+                    )
+                if set(permissions) != set(recipients if isinstance(recipients, list) else []):
+                    raise HTTPException(
+                        status_code=422,
+                        detail={"reason": "invalid_share_permissions"},
+                    )
+                if any(
+                    value not in ("freebusy", "details", "edit")
+                    for value in permissions.values()
+                ):
+                    raise HTTPException(
+                        status_code=422,
+                        detail={"reason": "invalid_share_permissions"},
+                    )
         cluster = get_cluster()
         if cluster is not None:
             try:

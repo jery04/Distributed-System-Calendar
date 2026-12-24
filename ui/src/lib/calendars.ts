@@ -53,7 +53,8 @@ export function isEventVisibleToUser(
         share.owner === event.organizer
         && share.users.includes(currentUser)
         && share.calendar === (event.payload.calendar_id ?? event.kind)
-        && (share.permission === "details" || share.permission === "edit")
+        && ((share.permissions?.[currentUser] ?? share.permission) === "details"
+          || (share.permissions?.[currentUser] ?? share.permission) === "edit")
       )
     );
 }
