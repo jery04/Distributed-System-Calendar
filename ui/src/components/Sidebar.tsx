@@ -30,7 +30,7 @@ function LayerCheckboxIndicator({ checked, color = "var(--accent)" }: { checked:
       aria-hidden="true"
       style={{ borderColor: checked ? color : undefined, backgroundColor: checked ? color : "transparent" }}
     >
-      {checked && <Check size={11} strokeWidth={3.25} />}
+      {checked && <Check size={12} strokeWidth={3} />}
     </span>
   );
 }
@@ -257,7 +257,7 @@ export function Sidebar(props: Props) {
                   : "transparent"
               } as CSSProperties}
             >
-              {props.busyUsers.includes(user) && <Check size={11} strokeWidth={3.25} />}
+              {props.busyUsers.includes(user) && <Check size={12} strokeWidth={3} />}
             </span>
             {user}
             <small className={`availability-state ${props.busyUsers.includes(user) ? "available" : "unknown"}`}>

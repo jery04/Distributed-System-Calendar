@@ -653,6 +653,8 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
   ) => {
     const uid = existing?.uid ?? `${user}:personal:${ulid()}`;
     const sequence = existing ? existing.sequence + 1 : 1;
+    const calendarId = value.calendar_id
+      ?? (existing?.organizer !== user ? existing?.payload.calendar_id : undefined);
     const ownerSettings = value.visibility === undefined
       ? {}
       : {
@@ -668,7 +670,7 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
       start: value.start,
       end: value.end,
       tzid: value.tzid,
-      ...(value.calendar_id ? { calendar_id: value.calendar_id } : {}),
+      ...(calendarId ? { calendar_id: calendarId } : {}),
       ...ownerSettings
     });
     const event: GroupEvent = {
@@ -683,7 +685,7 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
         description: value.description,
         start: value.start,
         end: value.end,
-        ...(value.calendar_id ? { calendar_id: value.calendar_id } : {}),
+        ...(calendarId ? { calendar_id: calendarId } : {}),
         ...ownerSettings
       }
     };
@@ -708,6 +710,8 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
   ) => {
     const uid = existing?.uid ?? `${user}:meeting:${ulid()}`;
     const sequence = existing ? existing.sequence + 1 : 1;
+    const calendarId = value.calendar_id
+      ?? (existing?.organizer !== user ? existing?.payload.calendar_id : undefined);
     const envelope = await buildEnvelope("REQUEST", uid, sequence, {
       kind: "group",
       title: value.title,
@@ -715,7 +719,7 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
       location: value.location,
       start: value.start,
       end: value.end,
-      ...(value.calendar_id ? { calendar_id: value.calendar_id } : {}),
+      ...(calendarId ? { calendar_id: calendarId } : {}),
       tzid: Intl.DateTimeFormat().resolvedOptions().timeZone,
       participants: value.participants,
       confirmation_rule: value.rule,
@@ -734,7 +738,7 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
         location: value.location,
         start: value.start,
         end: value.end,
-        ...(value.calendar_id ? { calendar_id: value.calendar_id } : {}),
+        ...(calendarId ? { calendar_id: calendarId } : {}),
         confirmation_rule: value.rule,
         quorum: value.quorum
       }

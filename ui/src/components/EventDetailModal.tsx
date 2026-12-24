@@ -55,7 +55,8 @@ export function EventDetailModal(props: Props) {
   const response = props.attendance[props.currentUser];
   const visibility = event.payload.visibility ?? (event.payload.privacy === "public" ? "public" : "private");
   const availability = event.payload.availability === "free" ? "free" : "busy";
-  const canReply = isParticipant
+  const canReply = event.kind === "group"
+    && isParticipant
     && event.state !== "CANCELLED"
     && event.state !== "EXPIRED"
     && (event.state === "PROPOSED" || !response || response === "NEEDS_ACTION");
@@ -93,17 +94,19 @@ export function EventDetailModal(props: Props) {
             <p>{event.payload.description}</p>
           </section>
         )}
-        <section>
-          <h3>Asistencia</h3>
-          {event.participants.map((user) => (
-            <div className="attendee" key={user}>
-              <span className={`avatar ${user}`}>{user[0].toUpperCase()}</span>
-              <strong>{user}</strong>
-              <em>{props.attendance[user] ?? "NEEDS_ACTION"}</em>
-            </div>
-          ))}
-        </section>
-        {visibleCounters.length > 0 && (
+        {event.kind === "group" && (
+          <section>
+            <h3>Asistencia</h3>
+            {event.participants.map((user) => (
+              <div className="attendee" key={user}>
+                <span className={`avatar ${user}`}>{user[0].toUpperCase()}</span>
+                <strong>{user}</strong>
+                <em>{props.attendance[user] ?? "NEEDS_ACTION"}</em>
+              </div>
+            ))}
+          </section>
+        )}
+        {event.kind === "group" && visibleCounters.length > 0 && (
           <section>
             <h3>{isOrganizer ? "Horarios propuestos" : "Mi propuesta"}</h3>
             {visibleCounters.map(([user, counter]) => (

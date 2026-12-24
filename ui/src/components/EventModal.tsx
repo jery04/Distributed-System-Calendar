@@ -90,6 +90,7 @@ export function EventModal(props: Props) {
     .some((candidate) => checkedAvailability[candidate] === "busy");
   const invalidWindow = !title.trim() || !start || !end || new Date(start) >= new Date(end);
   const canEditOwnerSettings = !props.editingEvent || props.editingEvent.organizer === props.user;
+  const canChooseCustomCalendar = !props.editingEvent || props.editingEvent.organizer === props.user;
 
   useEffect(() => {
     if (props.open) {
@@ -153,6 +154,9 @@ export function EventModal(props: Props) {
   };
 
   const submit = () => {
+    const calendarIdToSave = canChooseCustomCalendar
+      ? (customCalendarId || undefined)
+      : props.editingEvent?.payload.calendar_id;
     if (tab === "personal") {
       props.onSavePersonal({
         title,
@@ -160,7 +164,7 @@ export function EventModal(props: Props) {
         start: new Date(start).toISOString(),
         end: new Date(end).toISOString(),
         tzid: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        calendar_id: customCalendarId || undefined,
+        calendar_id: calendarIdToSave,
         ...(canEditOwnerSettings ? {
           visibility,
           availability,
@@ -176,7 +180,7 @@ export function EventModal(props: Props) {
         location,
         start: new Date(start).toISOString(),
         end: new Date(end).toISOString(),
-        calendar_id: customCalendarId || undefined,
+        calendar_id: calendarIdToSave,
         participants: participants.map((user_id) => ({ user_id, role: "REQUIRED" })),
         rule,
         quorum: Math.min(2, participants.length)
@@ -198,16 +202,18 @@ export function EventModal(props: Props) {
         <div className="modal-body">
           <label>Título<input value={title} onChange={(e) => setTitle(e.target.value)} /></label>
           <label>Descripción<textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Añade detalles del evento" /></label>
-          <label>Calendario personalizado (opcional)
-            <select value={customCalendarId} onChange={(event) => setCustomCalendarId(event.target.value)}>
-              <option value="">Sin calendario personalizado</option>
-              {props.customCalendars.map((calendar) => (
-                <option key={calendar.id} value={calendar.id}>
-                  {calendar.name}{calendar.visible ? "" : " (oculto)"}
-                </option>
-              ))}
-            </select>
-          </label>
+          {canChooseCustomCalendar && (
+            <label>Calendario personalizado (opcional)
+              <select value={customCalendarId} onChange={(event) => setCustomCalendarId(event.target.value)}>
+                <option value="">Sin calendario personalizado</option>
+                {props.customCalendars.map((calendar) => (
+                  <option key={calendar.id} value={calendar.id}>
+                    {calendar.name}{calendar.visible ? "" : " (oculto)"}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {tab === "group" && <label><MapPin size={14} /> Ubicación<input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Sala Atlas" /></label>}
           <div className="field-row">
             <label>Inicio<input type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} /></label>
