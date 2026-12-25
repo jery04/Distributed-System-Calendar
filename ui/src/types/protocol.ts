@@ -62,6 +62,8 @@ export interface MaskedSharedEvent {
   end: string;
   availability: "busy" | "available";
   owner: string;
+  kind?: "personal" | "group";
+  calendar_id?: string;
   masked: true;
   is_private?: true;
   permission?: CalendarSharePermission;

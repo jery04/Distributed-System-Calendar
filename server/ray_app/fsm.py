@@ -56,6 +56,8 @@ def masked_event_view_for_user(
                     "end": end,
                     "availability": "available" if payload.get("availability") == "free" else "busy",
                     "owner": event["organizer"],
+                    "kind": event.get("kind", "personal"),
+                    "calendar_id": payload.get("calendar_id"),
                     "masked": True,
                     "is_private": True,
                     "permission": "details",
@@ -70,6 +72,8 @@ def masked_event_view_for_user(
             "end": end,
             "availability": "available" if payload.get("availability") == "free" else "busy",
             "owner": event["organizer"],
+            "kind": event.get("kind", "personal"),
+            "calendar_id": payload.get("calendar_id"),
             "masked": True,
             "permission": "freebusy",
         }
@@ -81,6 +85,8 @@ def masked_event_view_for_user(
                 "end": end,
                 "availability": "available" if payload.get("availability") == "free" else "busy",
                 "owner": event["organizer"],
+                "kind": event.get("kind", "personal"),
+                "calendar_id": payload.get("calendar_id"),
                 "masked": True,
                 "is_private": True,
                 "permission": "details" if "details" in permissions else "edit",
@@ -128,9 +134,14 @@ def event_calendar_shares(
         return []
     payload = event.get("payload")
     calendar_id = payload.get("calendar_id") if isinstance(payload, dict) else None
-    # A custom calendar is a distinct layer, not an additional tag on the
-    # event's personal/group calendar.
-    calendar_ids = [calendar_id if isinstance(calendar_id, str) else event.get("kind")]
+    kind = event.get("kind")
+    # Custom layers are an additional placement of the event. Personal/group
+    # events also remain in their default calendar, so sharing the default
+    # calendar must include events placed in a custom layer.
+    calendar_ids = [
+        calendar_id if isinstance(calendar_id, str) else kind,
+        kind,
+    ]
     return [
         owner_shares[calendar]
         for calendar in dict.fromkeys(calendar_ids)
@@ -190,6 +201,8 @@ def freebusy_event_view_for_user(
         "end": end,
         "availability": "available" if payload.get("availability") == "free" else "busy",
         "owner": event["organizer"],
+        "kind": event.get("kind", "personal"),
+        "calendar_id": payload.get("calendar_id"),
         "masked": True,
         "permission": "freebusy",
     }

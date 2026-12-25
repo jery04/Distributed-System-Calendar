@@ -75,7 +75,7 @@ export function AuthScreen({ onAuthenticated }: Props) {
             autoComplete="username"
             minLength={3}
             maxLength={32}
-            pattern="[A-Za-z0-9][A-Za-z0-9_.-]{2,31}"
+            pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{2,31}"
             placeholder="usuario"
             required
           />

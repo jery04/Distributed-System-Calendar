@@ -563,14 +563,18 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
               sequence: 0,
               state: "CONFIRMED",
               organizer: event.owner,
-              kind: "personal",
+              kind: event.kind ?? "personal",
               participants: [],
               masked: true,
               maskedOwner: event.owner,
               maskedAvailability: event.availability,
               ...(event.is_private ? { maskedPrivate: true as const } : {}),
               ...(event.permission ? { maskedPermission: event.permission } : {}),
-              payload: { start: event.start, end: event.end }
+              payload: {
+                start: event.start,
+                end: event.end,
+                ...(event.calendar_id ? { calendar_id: event.calendar_id } : {})
+              }
             }
           : event
       );

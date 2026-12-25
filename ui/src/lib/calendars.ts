@@ -52,7 +52,10 @@ export function isEventVisibleToUser(
       && calendarShares.some((share) =>
         share.owner === event.organizer
         && share.users.includes(currentUser)
-        && share.calendar === (event.payload.calendar_id ?? event.kind)
+        && (
+          share.calendar === event.kind
+          || share.calendar === event.payload.calendar_id
+        )
         && ((share.permissions?.[currentUser] ?? share.permission) === "details"
           || (share.permissions?.[currentUser] ?? share.permission) === "edit")
       )

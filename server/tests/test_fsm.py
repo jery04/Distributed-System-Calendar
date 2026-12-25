@@ -656,8 +656,8 @@ def test_custom_calendar_share_controls_event_visibility_and_edit_access():
     assert fsm.apply(private_edit)["code"] == 403
 
 
-def test_default_calendar_share_does_not_expose_custom_calendar_events():
-    """Verify that default calendar share does not expose custom calendar events."""
+def test_default_calendar_share_exposes_events_placed_in_custom_calendar():
+    """Default personal/group shares include events placed in custom layers."""
     fsm = CalendarFSM()
     share = request()
     share["type"] = "SHARE_CALENDAR"
@@ -678,10 +678,31 @@ def test_default_calendar_share_does_not_expose_custom_calendar_events():
         "title": "Solo otra capa",
         "calendar_id": "health",
         "visibility": "private",
+        "start": "2026-12-24T14:00:00Z",
+        "end": "2026-12-24T15:00:00Z",
     }
     assert fsm.apply(custom_event)["code"] == 200
 
-    assert custom_event["uid"] not in fsm.sync_for("bob")["snapshot"]["events"]
+    bob_event = fsm.sync_for("bob")["snapshot"]["events"][custom_event["uid"]]
+    assert bob_event["masked"] is True
+    assert bob_event["is_private"] is True
+
+    public_custom_event = request(
+        msg_id="01J00000000000000000000051",
+        uid="alice:public-custom-event",
+    )
+    public_custom_event["payload"] = {
+        "kind": "personal",
+        "title": "Evento público en Hobbies",
+        "calendar_id": "health",
+        "visibility": "public",
+        "start": "2026-12-24T16:00:00Z",
+        "end": "2026-12-24T17:00:00Z",
+    }
+    assert fsm.apply(public_custom_event)["code"] == 200
+
+    bob_public_event = fsm.sync_for("bob")["snapshot"]["events"][public_custom_event["uid"]]
+    assert bob_public_event["payload"]["title"] == "Evento público en Hobbies"
 
 
 def test_freebusy_share_only_counts_events_in_the_shared_calendar():
