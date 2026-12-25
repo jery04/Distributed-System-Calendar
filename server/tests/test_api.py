@@ -226,6 +226,7 @@ def test_freebusy_shared_events_are_redacted_from_calendar_reads(client):
         "availability": "available",
         "owner": "alice",
         "masked": True,
+        "permission": "freebusy",
     }
     assert sync_event == expected
     assert kv_event == expected

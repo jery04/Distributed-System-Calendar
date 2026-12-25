@@ -569,6 +569,7 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
               maskedOwner: event.owner,
               maskedAvailability: event.availability,
               ...(event.is_private ? { maskedPrivate: true as const } : {}),
+              ...(event.permission ? { maskedPermission: event.permission } : {}),
               payload: { start: event.start, end: event.end }
             }
           : event

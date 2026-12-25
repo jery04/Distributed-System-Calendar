@@ -58,6 +58,7 @@ def masked_event_view_for_user(
                     "owner": event["organizer"],
                     "masked": True,
                     "is_private": True,
+                    "permission": "details",
                 }
             return None
         return None
@@ -70,6 +71,7 @@ def masked_event_view_for_user(
             "availability": "available" if payload.get("availability") == "free" else "busy",
             "owner": event["organizer"],
             "masked": True,
+            "permission": "freebusy",
         }
     if event.get("visibility", payload.get("visibility", "public")) == "private":
         if any(permission in ("details", "edit") for permission in permissions):
@@ -81,6 +83,7 @@ def masked_event_view_for_user(
                 "owner": event["organizer"],
                 "masked": True,
                 "is_private": True,
+                "permission": "details" if "details" in permissions else "edit",
             }
     return None
 
@@ -188,6 +191,7 @@ def freebusy_event_view_for_user(
         "availability": "available" if payload.get("availability") == "free" else "busy",
         "owner": event["organizer"],
         "masked": True,
+        "permission": "freebusy",
     }
 
 

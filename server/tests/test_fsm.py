@@ -1559,8 +1559,10 @@ def test_event_visibility_matrix_for_owner_details_edit_and_freebusy():
         masked = fsm_module.masked_event_view_for_user(private_free, recipient, shares)
         assert masked["availability"] == "available"
         assert masked["is_private"] is True
+        assert masked["permission"] in ("details", "edit")
     freebusy = fsm_module.freebusy_event_view_for_user(private, "dave", shares)
     assert freebusy["masked"] is True
+    assert freebusy["permission"] == "freebusy"
     assert "title" not in freebusy
 
     bob_public = fsm_module.event_view_for_user(public, "bob", shares)

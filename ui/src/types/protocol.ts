@@ -64,6 +64,7 @@ export interface MaskedSharedEvent {
   owner: string;
   masked: true;
   is_private?: true;
+  permission?: CalendarSharePermission;
 }
 
 export interface SyncPage {
@@ -96,6 +97,7 @@ export interface GroupEvent {
   maskedOwner?: string;
   maskedAvailability?: "busy" | "available";
   maskedPrivate?: true;
+  maskedPermission?: CalendarSharePermission;
   payload: {
     title?: string;
     description?: string;

@@ -180,15 +180,16 @@ function eventLocalDateKey(value?: string) {
 }
 
 function MaskedAvailability({ event }: { event: GroupEvent }) {
-  const privateEvent = event.maskedPrivate === true;
+  const freeBusyPermission = event.maskedPermission === "freebusy";
+  const privateEvent = event.maskedPrivate === true
+    || event.maskedPermission === "details"
+    || event.maskedPermission === "edit";
   const isAvailable = event.maskedAvailability === "available";
   const owner = event.maskedOwner ?? event.organizer;
-  if (privateEvent) {
+  if (privateEvent && !freeBusyPermission) {
     return (
-      <span className={`masked-availability ${isAvailable ? "available" : "busy"}`}>
-        {isAvailable
-          ? <CircleCheck size={14} aria-hidden="true" />
-          : <CircleX size={14} aria-hidden="true" />}
+      <span className="masked-availability busy">
+        <CircleX size={14} aria-hidden="true" />
         <span className="masked-availability-copy">
           <strong>Privado</strong>
           <small>{isAvailable ? "Disponible en este horario" : "Ocupado en este horario"}</small>
