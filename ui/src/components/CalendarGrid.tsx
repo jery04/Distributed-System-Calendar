@@ -184,6 +184,27 @@ function MaskedAvailability({ event }: { event: GroupEvent }) {
   const privateEvent = event.maskedPrivate === true
     || event.maskedPermission === "details"
     || event.maskedPermission === "edit";
+  if (event.availabilityHidden && privateEvent && !freeBusyPermission) {
+    return (
+      <span className="masked-availability busy">
+        <CircleX size={14} aria-hidden="true" />
+        <span className="masked-availability-copy">
+          <strong>Privado</strong>
+          <small>No compartió su disponibilidad</small>
+        </span>
+      </span>
+    );
+  }
+  if (event.availabilityHidden) {
+    return (
+      <span className="masked-availability unknown">
+        <span className="masked-availability-copy">
+          <strong>Disponibilidad no definida</strong>
+          <small>No compartió su disponibilidad</small>
+        </span>
+      </span>
+    );
+  }
   const isAvailable = event.maskedAvailability === "available";
   const owner = event.maskedOwner ?? event.organizer;
   if (privateEvent && !freeBusyPermission) {
@@ -434,7 +455,9 @@ export function CalendarGrid(props: Props) {
                   <EventIndicators event={event} layer={visuals.layer} />
                   <strong>{event.payload.title ?? "Evento"}</strong>
                   <small>
-                    {props.pendingInvitationUids.has(event.uid) ? "Pendiente de respuesta" : stateLabel(event.state)}
+                    {event.availability_hidden
+                      ? "Disponibilidad no definida"
+                      : props.pendingInvitationUids.has(event.uid) ? "Pendiente de respuesta" : stateLabel(event.state)}
                   </small>
                 </div>
               </button>
@@ -548,6 +571,7 @@ export function CalendarGrid(props: Props) {
                 >
                   <EventIndicators event={event} layer={visuals.layer} />
                   {event.payload.title}
+                  {event.availability_hidden ? " · Disponibilidad no definida" : ""}
                 </button>
               );
             })}
@@ -639,7 +663,9 @@ export function CalendarGrid(props: Props) {
           >
             <EventIndicators event={event} layer={visuals.layer} />
             <strong>{event.payload.title ?? "Evento"}</strong>
-            <span>{start ? formatTime(start) : "9:00 AM"} · {isPendingInvitation ? "PENDIENTE" : stateLabel(event.state)}</span>
+            {event.availability_hidden || event.availabilityHidden
+              ? <span>Disponibilidad no definida</span>
+              : <span>{start ? formatTime(start) : "9:00 AM"} · {isPendingInvitation ? "PENDIENTE" : stateLabel(event.state)}</span>}
           </button>
         );
       })}

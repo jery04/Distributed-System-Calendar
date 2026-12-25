@@ -428,6 +428,39 @@ def test_personal_event_cannot_be_reopened():
     assert fsm.events[event["uid"]]["sequence"] == 1
 
 
+def test_hidden_private_event_with_details_share_is_rendered_normally():
+    """Details/edit viewers see a normal private event card when availability is hidden."""
+    fsm = CalendarFSM()
+    share = request()
+    share["type"] = "SHARE_CALENDAR"
+    share["uid"] = "alice:calendar:personal"
+    share["payload"] = {
+        "calendar": "personal",
+        "users": ["bob"],
+        "permission": "details",
+    }
+    assert fsm.apply(share)["code"] == 200
+
+    event = request(
+        msg_id="01J00000000000000000000054",
+        uid="alice:hidden-private",
+    )
+    event["payload"] = {
+        "kind": "personal",
+        "title": "Privado normal",
+        "start": "2026-12-24T14:00:00Z",
+        "end": "2026-12-24T15:00:00Z",
+        "visibility": "private",
+        "hide_from_freebusy": True,
+    }
+    assert fsm.apply(event)["code"] == 200
+
+    viewer_event = fsm.sync_for("bob")["snapshot"]["events"][event["uid"]]
+    assert viewer_event["masked"] is not True
+    assert viewer_event["payload"]["title"] == "Privado normal"
+    assert "availability_hidden" not in viewer_event
+
+
 def test_calendar_share_controls_private_visibility_and_edit_access():
     """Verify that calendar share controls private visibility and edit access."""
     fsm = CalendarFSM()
@@ -1229,7 +1262,17 @@ def test_public_event_is_visible_to_other_users_in_sync():
 def test_public_event_description_is_shared_but_owner_settings_are_redacted():
     """Verify that public event description is shared but owner settings are redacted."""
     fsm = CalendarFSM()
-    event = request()
+    share = request(msg_id="01J00000000000000000000052")
+    share["type"] = "SHARE_CALENDAR"
+    share["uid"] = "alice:calendar:personal"
+    share["payload"] = {
+        "calendar": "personal",
+        "users": ["bob"],
+        "permission": "details",
+    }
+    assert fsm.apply(share)["code"] == 200
+
+    event = request(msg_id="01J00000000000000000000053")
     event["payload"] = {
         "kind": "personal",
         "title": "Public",
@@ -1251,6 +1294,7 @@ def test_public_event_description_is_shared_but_owner_settings_are_redacted():
     assert owner_event["payload"]["availability"] == "free"
     assert owner_event["payload"]["hide_from_freebusy"] is True
     assert viewer_event["payload"]["description"] == "Detalles del evento"
+    assert viewer_event["availability_hidden"] is True
     for field in ("visibility", "availability", "privacy", "hide_from_freebusy"):
         assert field not in viewer_event
         assert field not in viewer_event["payload"]

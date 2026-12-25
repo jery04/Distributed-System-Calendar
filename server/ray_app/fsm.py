@@ -76,9 +76,14 @@ def masked_event_view_for_user(
             "calendar_id": payload.get("calendar_id"),
             "masked": True,
             "permission": "freebusy",
+            "availability_hidden": payload.get("hide_from_freebusy") is True,
         }
     if event.get("visibility", payload.get("visibility", "public")) == "private":
         if any(permission in ("details", "edit") for permission in permissions):
+            if payload.get("hide_from_freebusy") is True:
+                view = copy.deepcopy(event)
+                _without_owner_only_event_fields(view)
+                return view
             return {
                 "uid": event["uid"],
                 "start": start,
@@ -205,6 +210,7 @@ def freebusy_event_view_for_user(
         "calendar_id": payload.get("calendar_id"),
         "masked": True,
         "permission": "freebusy",
+        "availability_hidden": payload.get("hide_from_freebusy") is True,
     }
 
 
