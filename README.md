@@ -36,7 +36,9 @@ Web interface (Vite, port 5173)
   tolerate the loss of up to **2 replicas**.
 - **3 stateless APIs**: `sdcal-api-1..3` handle requests on `8081`–`8083` and
   talk directly to every replica over the internal Docker network. Any API can
-  serve any request; the system can lose up to 2 APIs while one remains.
+  serve any request; the system can lose up to 2 APIs while one remains. The
+  web UI proxies `/api/1..3` to the three APIs on the same origin and fails
+  over automatically on connection errors or 5xx responses.
 - **No coordinator/head node**: there is no equivalent to the former Ray head
   or its GCS/dashboard. The leader is one of the Raft replicas and another
   replica is elected if it fails. Docker restarts failed containers
@@ -119,8 +121,11 @@ npm install
 npm run dev
 ```
 
-Open **http://localhost:5173**. The interface connects to the API at
-`http://localhost:8081` through the Vite development proxy.
+Open **http://localhost:5173**. The Vite development proxy exposes the three
+APIs as `/api/1`, `/api/2` and `/api/3` (mapped to `localhost:8081`–`8083`),
+and the interface fails over between them if one or two APIs are down. The same
+proxy is configured for `npm run preview`; for another static host, set
+`VITE_API_BASES` to its same-origin/CORS-enabled API base URLs.
 
 ## ✅ Verify, test and stop
 
@@ -155,11 +160,13 @@ export SDCAL_SKIP_BUILD=1   # reuse images if they are already built
 
 `caos-nivel2.sh` stops 2 APIs and 2 replicas, verifies that 3/5 replicas keep
 confirming writes, and checks recovery and deduplication. `caos-any-two.sh`
-tests all 28 pairs of the 8 containers. Both scripts write events to the
-persisted volumes; `caos-any-two.sh` uses fixed date windows, so a second run
-on already populated volumes can fail with an organizer conflict (409). Run it
-against clean volumes when repeating it. Also note that `deploy/demo.sh` runs
-`deploy/down.sh` on exit and therefore deletes the deployment volumes.
+tests all 28 pairs of the 8 containers, exercising auth reads, personal event
+creation/edit, the full group lifecycle, busy updates, availability/conflicts
+and sync for every pair. Both scripts write events to the persisted volumes;
+`caos-any-two.sh` uses fixed date windows, so a second run on already populated
+volumes can fail with an organizer conflict (409). Run it against clean volumes
+when repeating it. Also note that `deploy/demo.sh` runs `deploy/down.sh` on exit
+and therefore deletes the deployment volumes.
 
 ## 📚 More information
 

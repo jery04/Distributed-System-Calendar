@@ -233,13 +233,10 @@ def _verify_command_signature(command: Dict[str, Any], user_id: str) -> None:
     except (KeyError, TypeError, ValueError):
         # Malformed envelopes are rejected by the state machine as before.
         return
-    try:
-        registered = _device_keys_for(user_id)
-    except HTTPException as exc:
-        if exc.status_code == 503:
-            # Let the command proposal report the same availability failure.
-            return
-        raise
+    # Fail closed when the registered-key snapshot cannot be read: allowing
+    # the command through would let a client bypass signature enforcement
+    # during leader changes or a transient snapshot timeout.
+    registered = _device_keys_for(user_id)
     strict = _truthy_environment(ENV_REQUIRE_SIGNATURES)
     if not (
         registered

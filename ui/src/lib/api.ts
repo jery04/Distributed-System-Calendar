@@ -1,11 +1,68 @@
 import type { Envelope, CommandResponse, SyncPage } from "../types/protocol";
 
-const API_BASE = "";
+// The reference deployment exposes three stateless APIs. The Vite dev/preview
+// proxy serves them under /api/1..3 (same origin), so the UI can fail over
+// without CORS changes. A deployment behind another reverse proxy can override
+// the comma-separated list at build time with VITE_API_BASES.
+const CONFIGURED_API_BASES = String(import.meta.env.VITE_API_BASES ?? "")
+  .split(",")
+  .map((base) => base.trim().replace(/\/+$/, ""))
+  .filter(Boolean);
+const API_BASES = CONFIGURED_API_BASES.length > 0
+  ? CONFIGURED_API_BASES
+  : ["/api/1", "/api/2", "/api/3"];
+const REQUEST_TIMEOUT_MS = 8000;
+let activeApiIndex = 0;
+
+async function fetchWithTimeout(base: string, path: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    return await fetch(`${base}${path}`, { ...init, signal: controller.signal });
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  let lastResponse: Response | undefined;
+  let lastError: unknown;
+  for (let offset = 0; offset < API_BASES.length; offset += 1) {
+    const index = (activeApiIndex + offset) % API_BASES.length;
+    try {
+      const response = await fetchWithTimeout(API_BASES[index], path, init);
+      if (response.status >= 500) {
+        lastResponse = response;
+        continue;
+      }
+      activeApiIndex = index;
+      return response;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  // If every API answered, return the last server response so callers can
+  // surface its structured detail (for example a cluster-wide 503).
+  if (lastResponse) return lastResponse;
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("No se pudo conectar con ninguna API.");
+}
 
 export interface AuthSession {
   user_id: string;
   access_token: string;
   token_type: "bearer";
+}
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
 }
 
 async function readJson(response: Response): Promise<unknown> {
@@ -17,7 +74,7 @@ async function readJson(response: Response): Promise<unknown> {
 }
 
 async function authRequest(path: string, user_id: string, password: string): Promise<AuthSession> {
-  const response = await fetch(`${API_BASE}/v1/auth/${path}`, {
+  const response = await apiFetch(`/v1/auth/${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ user_id, password })
@@ -55,10 +112,17 @@ export function login(user_id: string, password: string): Promise<AuthSession> {
 }
 
 export async function validateSession(token: string): Promise<string> {
-  const response = await fetch(`${API_BASE}/v1/auth/me`, {
+  const response = await apiFetch(`/v1/auth/me`, {
     headers: authHeaders(token)
   });
-  if (!response.ok) throw new Error("Tu sesión venció. Inicia sesión de nuevo.");
+  if (!response.ok) {
+    if (response.status === 401 || response.status === 403) {
+      throw new ApiError(response.status, "Tu sesión venció. Inicia sesión de nuevo.");
+    }
+    // Keep the stored session during a transient outage or leader election:
+    // the UI can continue from its local projection and retry later.
+    throw new ApiError(response.status, `No se pudo validar la sesión (HTTP ${response.status}).`);
+  }
   const data = await readJson(response) as { user_id?: unknown } | undefined;
   if (!data || typeof data.user_id !== "string") {
     throw new Error("El backend devolvió una respuesta inesperada.");
@@ -67,7 +131,7 @@ export async function validateSession(token: string): Promise<string> {
 }
 
 export async function validateUser(user_id: string, token: string): Promise<boolean> {
-  const response = await fetch(`${API_BASE}/v1/users/validate`, {
+  const response = await apiFetch(`/v1/users/validate`, {
     method: "POST",
     headers: { ...authHeaders(token), "Content-Type": "application/json" },
     body: JSON.stringify({ user_id })
@@ -88,7 +152,7 @@ function authHeaders(token: string): HeadersInit {
 }
 
 export async function registerDeviceKey(token: string, keyId: string, publicKey: string): Promise<void> {
-  const response = await fetch(`${API_BASE}/v1/keys`, {
+  const response = await apiFetch(`/v1/keys`, {
     method: "POST",
     headers: { ...authHeaders(token), "Content-Type": "application/json" },
     body: JSON.stringify({ key_id: keyId, public_key: publicKey })
@@ -100,7 +164,7 @@ export async function registerDeviceKey(token: string, keyId: string, publicKey:
 }
 
 export async function applyCommand(command: Envelope, token: string): Promise<CommandResponse> {
-  const response = await fetch(`${API_BASE}/v1/commands`, {
+  const response = await apiFetch(`/v1/commands`, {
     method: "POST",
     headers: { ...authHeaders(token), "Content-Type": "application/json" },
     body: JSON.stringify(command)
@@ -132,7 +196,7 @@ export async function sync(
     limit: String(limit),
     include_snapshot: String(includeSnapshot)
   });
-  const response = await fetch(`${API_BASE}/v1/sync?${params}`, {
+  const response = await apiFetch(`/v1/sync?${params}`, {
     headers: authHeaders(token)
   });
   if (!response.ok) throw new Error(`Sync failed: ${response.status}`);
@@ -144,7 +208,7 @@ export async function availability(users: string[], token: string, start?: strin
   if (users.length) params.set("users", users.join(","));
   if (start) params.set("start", start);
   if (end) params.set("end", end);
-  const response = await fetch(`${API_BASE}/v1/availability?${params}`, {
+  const response = await apiFetch(`/v1/availability?${params}`, {
     headers: authHeaders(token)
   });
   if (!response.ok) throw new Error(`Availability failed: ${response.status}`);
@@ -153,8 +217,8 @@ export async function availability(users: string[], token: string, start?: strin
 
 export async function getStatus(token: string) {
   const [statusResponse, healthResponse] = await Promise.all([
-    fetch(`${API_BASE}/v1/status`, { headers: authHeaders(token) }),
-    fetch(`${API_BASE}/health`)
+    apiFetch(`/v1/status`, { headers: authHeaders(token) }),
+    apiFetch(`/health`)
   ]);
   if (!statusResponse.ok || !healthResponse.ok) throw new Error("Backend unavailable");
   return {

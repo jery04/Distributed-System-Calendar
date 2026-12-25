@@ -628,6 +628,45 @@ def test_freebusy_share_only_counts_events_in_the_shared_calendar():
     }
 
 
+def test_freebusy_custom_calendar_share_exposes_manual_busy_windows():
+    """Verify manual busy windows respect shares from any calendar."""
+    fsm = CalendarFSM()
+    share = request(sender="bob")
+    share["type"] = "SHARE_CALENDAR"
+    share["uid"] = "bob:calendar:health"
+    share["payload"] = {
+        "calendar": "health",
+        "users": ["alice"],
+        "permission": "freebusy",
+    }
+    assert fsm.apply(share)["code"] == 200
+
+    update = request(msg_id="01J00000000000000000000099", sender="bob")
+    update["type"] = "BUSY_UPDATE"
+    update["payload"] = {
+        "pub_seq": 1,
+        "windows": [
+            {
+                "start": "2026-11-21T10:00:00Z",
+                "end": "2026-11-21T11:00:00Z",
+                "availability": "busy",
+            }
+        ],
+    }
+    assert fsm.apply(update)["code"] == 200
+
+    assert fsm.availability(
+        ["bob"], "2026-11-21T10:15:00Z", "2026-11-21T10:45:00Z", "alice"
+    )["users"] == {"bob": "busy"}
+    assert fsm.availability(["bob"], None, None, "alice")["users"] == {
+        "bob": "busy"
+    }
+    assert fsm.availability(["bob"], None, None, "carol")["users"] == {}
+    assert fsm.availability(
+        ["bob"], "2026-11-21T11:00:00Z", "2026-11-21T12:00:00Z", "alice"
+    )["users"] == {"bob": "available"}
+
+
 def test_availability_only_reports_users_who_shared_their_calendar():
     """Verify that availability only reports users who shared their calendar."""
     fsm = CalendarFSM()

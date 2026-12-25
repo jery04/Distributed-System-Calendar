@@ -32,7 +32,7 @@ Web interface (Vite, 5173)
 | 1 or 2 replicas down | Quorum remains 3/5 (or 4/5); writes and reads continue. Docker restarts failed containers (`restart: unless-stopped`) and the replica recovers from its SQLite file and catches up from the leader (log replication or snapshot install). |
 | 3 or more replicas down | No quorum. `/ready` returns 503, writes are rejected, and already committed data remains on disk. Service resumes once enough replicas return. |
 | Leader down | The remaining replicas elect a new leader (election timeout 0.5–1.5 s). APIs discover the highest-term leader and retry proposals up to 3 times. |
-| 1 or 2 APIs down | The remaining APIs keep serving; requests can be sent to any API. |
+| 1 or 2 APIs down | The remaining APIs keep serving; requests can be sent to any API. The web UI tries `/api/1`, `/api/2` and `/api/3` (proxied by Vite dev/preview to ports 8081–8083 on the same origin) in order and sticks to the last healthy API, so losing any two API containers does not break UI sessions, outbox retries or reads. |
 | Any two of the 8 containers | Covered by `deploy/caos-any-two.sh` (28 pairs): if both are replicas, 3/5 quorum remains; replica + API leaves 4/5 replicas and 2 APIs; two APIs leave 1 API and 5 replicas. |
 | Lost follower that restarts empty | It rejoins with the same replica ID; the leader replicates missing entries or installs a snapshot. |
 | Host or Docker daemon down | The whole single-host deployment is unavailable. There is no cross-host high availability. |
@@ -131,9 +131,14 @@ index and every replica's view.
 The client-side list of API URLs is the list of `apis[].advertise_url` values
 in `cluster.yaml` (for example `https://api-a.example:8081`,
 `https://api-b.example:8082`, `https://api-c.example:8083`). Clients may send
-requests to any entry and retry another if one API is down. The offline-first
-UI is unchanged and still uses one configured API base URL. If a reverse proxy
-is desired, `sdcalctl load-balancer --config cluster.yaml --format haproxy`
+requests to any entry and retry another if one API is down. The web UI defaults
+to same-origin `/api/1`, `/api/2` and `/api/3` bases; Vite's development and
+preview proxies route them to `http://localhost:8081`, `8082` and `8083`, and
+the client retries the next base on a network error or 5xx response. A static
+UI deployment should provide equivalent `/api/1..3` same-origin proxies (or set
+`VITE_API_BASES` to same-origin/CORS-enabled URLs) instead of configuring a
+single API endpoint. If an external load balancer is desired,
+`sdcalctl load-balancer --config cluster.yaml --format haproxy`
 (or `--format caddy`) prints plain load-balancing plumbing over those API
 URLs; it is optional plumbing, not part of consensus or replica failover.
 
@@ -414,12 +419,15 @@ export SDCAL_SKIP_BUILD=1   # optional: reuse existing native images
   deduplicated.
 - `deploy/caos-any-two.sh`: stops/starts every pair of the 8 containers
   (28 pairs), requiring recovery of readiness, expected replica count, one
-  leader, a replicated write and the authorized sync snapshot for each pair.
+  leader, auth/status/validate reads, personal event creation and edit, every
+  group-event lifecycle command (create, counter, decline counter, reanchor,
+  reply, close, reopen, cancel), busy update plus availability/conflicts reads,
+  a deduplicated command retry and the authorized sync snapshot for each pair.
 
 Operational notes:
 
 - Both scripts write events through the API into the persistent volumes.
-  `caos-any-two.sh` uses fixed date windows (starting 2026-11-22, one day per
+  `caos-any-two.sh` uses fixed date windows (starting 2030-01-01, one day per
   pair), so repeating it on volumes already used by a previous run can fail
   with HTTP 409 `organizer_schedule_conflict`. Run it against clean volumes
   when repeating it, or expect to reset the data first.
@@ -445,6 +453,9 @@ volumes keep their native names; no Ray head or worker exists.
 - The Ray ports (`6379`, `8265`) are no longer used or published.
 - The API package path is still `server/ray_app` for compatibility with
   existing imports, but it contains no Ray dependency or runtime code.
-- The offline-first UI is unchanged by multi-host support; its API URL list
-  remains a single configured endpoint. The client-side API URL list is
-  documented as the `apis[].advertise_url` entries in `cluster.yaml`.
+- The offline-first UI defaults to same-origin `/api/1..3` bases for the three
+  reference APIs and fails over between them automatically; `VITE_API_BASES`
+  overrides the list at build time. A custom static host must proxy those
+  prefixes to the APIs (or expose CORS-enabled API URLs) since the API itself
+  does not enable cross-origin browser access. The client-side API URL list in
+  `cluster.yaml` remains `apis[].advertise_url`.

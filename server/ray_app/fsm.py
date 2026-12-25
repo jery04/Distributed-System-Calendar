@@ -942,13 +942,12 @@ class CalendarFSM:
     ) -> bool:
         """Determine whether the event blocks the user's availability."""
         can_view_busy_windows = (
-            viewer is None
-            or viewer == user
-            or viewer
-            in self.calendar_shares.get(user, {}).get("personal", {}).get("users", [])
+            viewer is None or self._can_view_freebusy(user, viewer)
         )
+        if not can_view_busy_windows:
+            return False
         if start is None and end is None:
-            return can_view_busy_windows and any(
+            return any(
                 window.get("availability") == "busy"
                 for window in self.busy.get(user, {}).get("windows", [])
             ) or any(
@@ -966,7 +965,7 @@ class CalendarFSM:
             payload = event["payload"]
             if self._overlaps(start, end, payload.get("start"), payload.get("end")):
                 return True
-        return can_view_busy_windows and any(
+        return any(
             window.get("availability") == "busy"
             and self._overlaps(start, end, window.get("start"), window.get("end"))
             for window in self.busy.get(user, {}).get("windows", [])

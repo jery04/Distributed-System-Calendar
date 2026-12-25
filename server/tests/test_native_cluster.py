@@ -66,6 +66,7 @@ class FakeNativeCluster:
         self.close_connections = False
         self.snapshot = copy.deepcopy(SNAPSHOT)
         self.accounts = {"alice": {"password_salt": "s", "password_hash": "h"}}
+        self.device_keys = {}
         self.sync_data = {"entries": [{"index": 1}], "next": 1, "as_of": 4}
         self.servers = []
         self.threads = []
@@ -184,6 +185,14 @@ class FakeNativeCluster:
                     return
                 if parsed.path == "/accounts":
                     self._send_json(200, copy.deepcopy(cluster.accounts))
+                    return
+                if parsed.path == "/keys":
+                    query = urllib.parse.parse_qs(parsed.query)
+                    user_id = query.get("user_id", [None])[0]
+                    keys = copy.deepcopy(cluster.device_keys)
+                    if user_id is not None:
+                        keys = keys.get(user_id, {})
+                    self._send_json(200, keys)
                     return
                 if parsed.path == "/sync":
                     self._send_json(200, copy.deepcopy(cluster.sync_data))

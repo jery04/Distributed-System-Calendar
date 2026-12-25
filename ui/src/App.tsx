@@ -15,6 +15,7 @@ import { isEventCalendarVisible, isEventVisibleToUser } from "./lib/calendars";
 import { getSharedCalendarColors } from "./lib/sharedCalendarColors";
 import { loadCustomCalendars, saveCustomCalendars } from "./lib/customCalendars";
 import type { AuthSession } from "./lib/api";
+import { ApiError } from "./lib/api";
 import type { Envelope, EnvelopeType, GroupEvent, SyncEntry } from "./types/protocol";
 
 const EVENTS_KEY = "sd-calendar-events";
@@ -128,8 +129,12 @@ export default function App() {
           setSession(null);
         }
       })
-      .catch(() => {
-        if (active) {
+      .catch((error: unknown) => {
+        if (
+          active
+          && error instanceof ApiError
+          && (error.status === 401 || error.status === 403)
+        ) {
           localStorage.removeItem(SESSION_KEY);
           setSession(null);
         }

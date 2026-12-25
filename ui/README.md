@@ -5,7 +5,9 @@ Aplicación React + TypeScript + Vite para el calendario local-first de SD-Calen
 ## Requisitos
 
 - Node.js 18+
-- Backend FastAPI disponible en `http://localhost:8081`
+- Backend FastAPI disponible en `http://localhost:8081`–`8083` (la UI usa el
+  proxy de Vite para `/api/1`, `/api/2` y `/api/3` y conmuta automáticamente si
+  una o dos APIs no responden)
 
 ## Instalación y ejecución
 
@@ -25,6 +27,14 @@ npm run dev
 ```
 
 Abrir `http://localhost:5173`.
+
+El proxy de desarrollo (y el de `npm run preview`) expone las tres APIs como
+`/api/1`, `/api/2` y `/api/3` hacia los puertos `8081`–`8083`. La UI intenta
+la última API sana y, ante un error de red o una respuesta 5xx, prueba las
+siguientes; un fallo transitorio de validación de sesión no borra la sesión
+local. Para publicar el build estático detrás de otro servidor, exponga rutas
+`/api/1..3` en el mismo origen o compile con `VITE_API_BASES` apuntando a URLs
+con CORS habilitado.
 
 En cada navegador o perfil, abra **Cuenta**, seleccione el usuario e introduzca
 su token Bearer. La UI guarda los tokens en el almacenamiento local de ese

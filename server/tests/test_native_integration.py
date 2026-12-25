@@ -971,6 +971,452 @@ def test_native_cluster_facade_continues_after_a_replica_restart(tmp_path):
 
 
 @pytest.mark.integration
+def test_calendar_api_options_survive_two_replica_failures(tmp_path, monkeypatch):
+    """Exercise auth, keys, lifecycle, shares, busy and sync with 3/5 replicas."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from fastapi.testclient import TestClient
+
+    from pkg.protocol.envelope import Envelope
+    from server.ray_app import api
+
+    monkeypatch.setenv(
+        "SDCAL_AUTH_SECRET",
+        "test-signing-secret-that-is-at-least-32-bytes",
+    )
+    monkeypatch.setattr(api.auth_limiter, "allow", lambda key: True)
+
+    with NativeCluster(tmp_path / "api-options") as cluster:
+        raft = cluster.raft_cluster()
+        api.set_cluster(raft)
+        try:
+            old_leader = cluster.wait_leader()
+            cluster.wait_for(
+                lambda: raft.status()["quorum_available"],
+                timeout=20.0,
+                description="initial facade quorum",
+            )
+            with TestClient(api.app) as client:
+                def register(user_id, password):
+                    """Register one replicated account through the API."""
+                    response = client.post(
+                        "/v1/auth/register",
+                        json={"user_id": user_id, "password": password},
+                    )
+                    assert response.status_code == 201, response.text
+                    return response.json()
+
+                def headers(token):
+                    """Build authorization headers for one user token."""
+                    return {"Authorization": f"Bearer {token}"}
+
+                def alice_command(msg_id, kind, uid, sequence, payload):
+                    """Build an unsigned alice command envelope."""
+                    return {
+                        "deployment_id": "dep1",
+                        "group_id": "team",
+                        "msg_id": msg_id,
+                        "type": kind,
+                        "uid": uid,
+                        "sender_id": "alice",
+                        "key_id": "key1",
+                        "sequence": sequence,
+                        "seen_sequence": 0,
+                        "client_sent_at": "2026-12-01T00:00:00Z",
+                        "payload": payload,
+                    }
+
+                alice = register("alice", "alice-password-123")
+                bob = register("bob", "bob-password-123")
+                alice_headers = headers(alice["access_token"])
+                bob_headers = headers(bob["access_token"])
+
+                failed = [
+                    old_leader,
+                    next(node for node in cluster.alive if node != old_leader),
+                ]
+                for node_id in failed:
+                    cluster.kill(node_id)
+                new_leader = cluster.wait_leader()
+                assert new_leader not in failed
+                cluster.wait_for(
+                    lambda: raft.status()["quorum_available"],
+                    timeout=20.0,
+                    description="quorum after two replica failures",
+                )
+
+                ready = client.get("/ready")
+                assert ready.status_code == 200, ready.text
+                status = client.get("/v1/status", headers=alice_headers)
+                assert status.status_code == 200
+                assert status.json()["alive_replicas"] == 3
+                assert status.json()["quorum_available"] is True
+
+                carol = register("carol", "carol-password-123")
+                login = client.post(
+                    "/v1/auth/login",
+                    json={"user_id": "bob", "password": "bob-password-123"},
+                )
+                assert login.status_code == 200, login.text
+                assert client.get(
+                    "/v1/auth/me", headers=headers(login.json()["access_token"])
+                ).json() == {"user_id": "bob"}
+                for user_id, exists in (("carol", True), ("missing", False)):
+                    validated = client.post(
+                        "/v1/users/validate",
+                        json={"user_id": user_id},
+                        headers=headers(carol["access_token"]),
+                    )
+                    assert validated.status_code == 200
+                    assert validated.json() == {"exists": exists}
+
+                bob_private = Ed25519PrivateKey.generate()
+                bob_public = bob_private.public_key().public_bytes(
+                    serialization.Encoding.Raw,
+                    serialization.PublicFormat.Raw,
+                ).hex()
+                bob_key_id = f"did:bob:{bob_public[:12]}"
+                key_response = client.post(
+                    "/v1/keys",
+                    json={"key_id": bob_key_id, "public_key": bob_public},
+                    headers=bob_headers,
+                )
+                assert key_response.status_code == 200, key_response.text
+
+                def bob_command(msg_id, kind, uid, sequence, payload):
+                    """Build a signed bob command envelope."""
+                    body = alice_command(
+                        msg_id, kind, uid, sequence, payload
+                    )
+                    body["sender_id"] = "bob"
+                    body["key_id"] = bob_key_id
+                    envelope = Envelope.from_dict(body)
+                    envelope.sign(bob_private)
+                    return envelope.to_dict()
+
+                unsigned = alice_command(
+                    "api-bob-unsigned",
+                    "REQUEST",
+                    "bob:unsigned-event",
+                    1,
+                    {"title": "Sin firma"},
+                )
+                unsigned["sender_id"] = "bob"
+                unsigned["key_id"] = bob_key_id
+                rejected = client.post(
+                    "/v1/commands", json=unsigned, headers=bob_headers
+                )
+                assert rejected.status_code == 403
+                assert rejected.json()["detail"]["reason"] == "signature_required"
+
+                personal_uid = "alice:personal-api-options"
+                personal_payload = {
+                    "kind": "personal",
+                    "title": "Evento personal",
+                    "description": "Origen",
+                    "start": "2030-01-10T10:00:00Z",
+                    "end": "2030-01-10T11:00:00Z",
+                    "visibility": "private",
+                }
+                created = client.post(
+                    "/v1/commands",
+                    json=alice_command(
+                        "api-personal-1", "REQUEST", personal_uid, 1,
+                        personal_payload,
+                    ),
+                    headers=alice_headers,
+                )
+                assert created.status_code == 200, created.text
+                edited = client.post(
+                    "/v1/commands",
+                    json=alice_command(
+                        "api-personal-2",
+                        "REQUEST",
+                        personal_uid,
+                        2,
+                        {**personal_payload, "title": "Evento editado"},
+                    ),
+                    headers=alice_headers,
+                )
+                assert edited.status_code == 200, edited.text
+
+                group_uid = "alice:group-api-options"
+                group = client.post(
+                    "/v1/commands",
+                    json=alice_command(
+                        "api-group-1",
+                        "REQUEST",
+                        group_uid,
+                        1,
+                        {
+                            "kind": "group",
+                            "title": "Reunion",
+                            "start": "2030-01-10T12:00:00Z",
+                            "end": "2030-01-10T13:00:00Z",
+                            "participants": ["bob"],
+                            "confirmation_rule": "ALL",
+                        },
+                    ),
+                    headers=alice_headers,
+                )
+                assert group.status_code == 200, group.text
+                counter_payload = {
+                    "proposed_start": "2030-01-10T14:00:00Z",
+                    "proposed_end": "2030-01-10T15:00:00Z",
+                }
+                counter1 = client.post(
+                    "/v1/commands",
+                    json=bob_command(
+                        "api-group-2", "COUNTER", group_uid, 2,
+                        counter_payload,
+                    ),
+                    headers=bob_headers,
+                )
+                assert counter1.status_code == 200, counter1.text
+                decline = client.post(
+                    "/v1/commands",
+                    json=alice_command(
+                        "api-group-3", "DECLINECOUNTER", group_uid, 3,
+                        {"counter_user": "bob"},
+                    ),
+                    headers=alice_headers,
+                )
+                assert decline.status_code == 200, decline.text
+                counter2 = client.post(
+                    "/v1/commands",
+                    json=bob_command(
+                        "api-group-4", "COUNTER", group_uid, 4,
+                        counter_payload,
+                    ),
+                    headers=bob_headers,
+                )
+                assert counter2.status_code == 200, counter2.text
+                reanchor = client.post(
+                    "/v1/commands",
+                    json=alice_command(
+                        "api-group-5", "REANCHOR", group_uid, 5,
+                        {"counter_user": "bob"},
+                    ),
+                    headers=alice_headers,
+                )
+                assert reanchor.status_code == 200, reanchor.text
+                reply = client.post(
+                    "/v1/commands",
+                    json=bob_command(
+                        "api-group-reply", "REPLY", group_uid, 5,
+                        {"partstat": "ACCEPTED"},
+                    ),
+                    headers=bob_headers,
+                )
+                assert reply.status_code == 200, reply.text
+                # Reply confirmed the event after REANCHOR; reopen, close the
+                # poll without attendance, reopen and confirm it again.
+                reopen = client.post(
+                    "/v1/commands",
+                    json=alice_command(
+                        "api-group-6", "REOPEN", group_uid, 6,
+                        {"reask": True},
+                    ),
+                    headers=alice_headers,
+                )
+                assert reopen.status_code == 200, reopen.text
+                close = client.post(
+                    "/v1/commands",
+                    json=alice_command(
+                        "api-group-7", "CLOSE_POLL", group_uid, 7, {}
+                    ),
+                    headers=alice_headers,
+                )
+                assert close.status_code == 200, close.text
+                closed_view = client.get(
+                    f"/v1/kv/{group_uid}", headers=alice_headers
+                )
+                assert closed_view.json()["value"]["state"] == "NOT_CONFIRMED"
+                reopen_not_confirmed = client.post(
+                    "/v1/commands",
+                    json=alice_command(
+                        "api-group-8", "REOPEN", group_uid, 8,
+                        {"reask": True},
+                    ),
+                    headers=alice_headers,
+                )
+                assert reopen_not_confirmed.status_code == 200, (
+                    reopen_not_confirmed.text
+                )
+                final_reply = client.post(
+                    "/v1/commands",
+                    json=bob_command(
+                        "api-group-reply-2", "REPLY", group_uid, 8,
+                        {"partstat": "ACCEPTED"},
+                    ),
+                    headers=bob_headers,
+                )
+                assert final_reply.status_code == 200, final_reply.text
+                cancel = client.post(
+                    "/v1/commands",
+                    json=alice_command(
+                        "api-group-9", "CANCEL", group_uid, 9, {}
+                    ),
+                    headers=alice_headers,
+                )
+                assert cancel.status_code == 200, cancel.text
+                group_view = client.get(
+                    f"/v1/kv/{group_uid}", headers=alice_headers
+                )
+                assert group_view.status_code == 200
+                assert group_view.json()["value"]["state"] == "CANCELLED"
+
+                share = client.post(
+                    "/v1/commands",
+                    json=alice_command(
+                        "api-share-1",
+                        "SHARE_CALENDAR",
+                        "alice:calendar:health",
+                        1,
+                        {
+                            "calendar": "health",
+                            "users": ["bob"],
+                            "permission": "freebusy",
+                        },
+                    ),
+                    headers=alice_headers,
+                )
+                assert share.status_code == 200, share.text
+                busy = client.post(
+                    "/v1/commands",
+                    json=alice_command(
+                        "api-busy-1",
+                        "BUSY_UPDATE",
+                        "alice:busy-api",
+                        1,
+                        {
+                            "pub_seq": 1,
+                            "windows": [
+                                {
+                                    "start": "2030-01-10T16:00:00Z",
+                                    "end": "2030-01-10T17:00:00Z",
+                                    "availability": "busy",
+                                }
+                            ],
+                        },
+                    ),
+                    headers=alice_headers,
+                )
+                assert busy.status_code == 200, busy.text
+                window = {
+                    "start": "2030-01-10T16:15:00Z",
+                    "end": "2030-01-10T16:45:00Z",
+                }
+                bob_availability = client.get(
+                    "/v1/availability",
+                    params={"users": "alice", **window},
+                    headers=bob_headers,
+                )
+                assert bob_availability.status_code == 200
+                assert bob_availability.json()["users"] == {"alice": "busy"}
+                carol_availability = client.get(
+                    "/v1/availability",
+                    params={"users": "alice", **window},
+                    headers=headers(carol["access_token"]),
+                )
+                assert carol_availability.status_code == 200
+                assert "alice" not in carol_availability.json()["users"]
+
+                conflicts = client.get(
+                    "/v1/conflicts",
+                    params={"user": "alice", **window},
+                    headers=alice_headers,
+                )
+                assert conflicts.status_code == 200
+                assert conflicts.json()["conflicts"]
+
+                expired_uid = "alice:expired-api-options"
+                expired_event = client.post(
+                    "/v1/commands",
+                    json=alice_command(
+                        "api-expired-1",
+                        "REQUEST",
+                        expired_uid,
+                        1,
+                        {
+                            "kind": "group",
+                            "title": "Expirado",
+                            "start": "2020-01-01T10:00:00Z",
+                            "end": "2020-01-01T11:00:00Z",
+                            "deadline_utc": "2020-01-01T10:00:00Z",
+                            "participants": ["bob"],
+                            "confirmation_rule": "ALL",
+                        },
+                    ),
+                    headers=alice_headers,
+                )
+                assert expired_event.status_code == 200, expired_event.text
+
+                def is_expired():
+                    """Return whether the leader ticker replicated EVALUATE."""
+                    response = client.get(
+                        f"/v1/kv/{expired_uid}", headers=alice_headers
+                    )
+                    if response.status_code != 200:
+                        return False
+                    value = response.json().get("value") or {}
+                    return value.get("state") == "EXPIRED"
+
+                cluster.wait_for(
+                    is_expired,
+                    timeout=15.0,
+                    description="automatic EVALUATE expiration",
+                )
+
+                synced = client.get(
+                    "/v1/sync",
+                    params={
+                        "since": 0,
+                        "limit": 1000,
+                        "include_snapshot": True,
+                    },
+                    headers=alice_headers,
+                )
+                assert synced.status_code == 200, synced.text
+                events = synced.json()["snapshot"]["events"]
+                assert personal_uid in events
+                assert group_uid in events
+                duplicate = client.post(
+                    "/v1/commands",
+                    json=alice_command(
+                        "api-personal-1", "REQUEST", personal_uid, 1,
+                        personal_payload,
+                    ),
+                    headers=alice_headers,
+                )
+                assert duplicate.status_code == 200
+                assert duplicate.json()["deduplicated"] is True
+
+                target = cluster.status(new_leader)["last_log_index"]
+                for node_id in failed:
+                    cluster.restart(node_id)
+                leader_after = cluster.wait_leader(timeout=30.0)
+                for node_id in failed:
+                    if node_id != leader_after:
+                        cluster.wait_follower_of(node_id, leader_after)
+                cluster.wait_all_applied(target, timeout=30.0)
+                cluster.wait_for(
+                    lambda: raft.status()["alive_replicas"] == 5
+                    and raft.status()["quorum_available"],
+                    timeout=20.0,
+                    description="five healthy replicas after rejoin",
+                )
+                persisted = client.get(
+                    f"/v1/kv/{personal_uid}", headers=alice_headers
+                )
+                assert persisted.status_code == 200
+                assert persisted.json()["found"] is True
+        finally:
+            api.set_cluster(None)
+            raft.close()
+
+
+@pytest.mark.integration
 def test_sdcald_native_runtime_serves_api_against_real_replicas(
     tmp_path, monkeypatch
 ):
