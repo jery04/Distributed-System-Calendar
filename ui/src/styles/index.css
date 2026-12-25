@@ -91,9 +91,61 @@ button { cursor: pointer; }
 .view-popover { width: 150px; }
 .view-popover button { width: 100%; height: 38px; border: 0; border-radius: 9px; background: transparent; color: var(--text); text-align: left; padding: 0 12px; }
 .view-popover button:hover, .view-popover button.selected { background: var(--hover); }
-.switch-row { height: 58px; display: flex; align-items: center; justify-content: space-between; padding: 0 8px; }
-.switch-row span { display: flex; flex-direction: column; } .switch-row strong { font-size: 12px; } .switch-row small { color: var(--muted); }
-.switch-row input { accent-color: var(--accent); }
+.availability-hide-row {
+  position: relative;
+  height: 44px;
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 10px !important;
+  padding: 0 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: var(--surface-2);
+  cursor: pointer;
+  color: var(--text) !important;
+}
+.availability-hide-row input {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  opacity: 0;
+  pointer-events: none;
+}
+.availability-hide-indicator {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  color: #17212f;
+}
+.availability-hide-row input:checked + .availability-hide-indicator {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.availability-hide-row input:focus-visible + .availability-hide-indicator {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.availability-hide-copy {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  line-height: 1.2;
+}
+.availability-hide-copy span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .popover-action { width: 100%; height: 40px; border: 0; border-radius: 9px; background: transparent; color: var(--text); display: flex; align-items: center; gap: 8px; padding: 0 8px; font-size: 12px; }
 .popover-action:hover { background: var(--hover); }
 .popover-action.logout-action:hover { color: #ef4444; background: rgba(239, 68, 68, 0.12); }

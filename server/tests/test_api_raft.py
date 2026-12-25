@@ -65,6 +65,7 @@ class FakeCluster:
                 "alice:01J00000000000000000000001": {
                     "uid": "alice:01J00000000000000000000001",
                     "state": "CONFIRMED",
+                    "kind": "personal",
                     "organizer": "alice",
                     "participants": [],
                     "visibility": "private",
@@ -73,6 +74,7 @@ class FakeCluster:
                 "bob:01J00000000000000000000002": {
                     "uid": "bob:01J00000000000000000000002",
                     "state": "CONFIRMED",
+                    "kind": "personal",
                     "organizer": "bob",
                     "participants": [],
                     "visibility": "public",
@@ -85,6 +87,14 @@ class FakeCluster:
                         "hide_from_freebusy": True,
                     },
                 },
+            },
+            "calendar_shares": {
+                "bob": {
+                    "personal": {
+                        "users": ["alice"],
+                        "permission": "details",
+                    }
+                }
             },
             "applied_index": 1,
         }

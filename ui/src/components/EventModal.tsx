@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, CalendarPlus, MapPin, Plus, User, UserPlus, Users, X } from "lucide-react";
+import { AlertTriangle, CalendarPlus, Check, MapPin, Plus, User, UserPlus, Users, X } from "lucide-react";
 import type { CustomCalendar, GroupEvent } from "../types/protocol";
 
 function defaultLocalTime(hourOffset: number) {
@@ -52,7 +52,7 @@ export function EventModal(props: Props) {
   const [location, setLocation] = useState("");
   const [start, setStart] = useState(() => defaultLocalTime(1));
   const [end, setEnd] = useState(() => defaultLocalTime(2));
-  const [visibility, setVisibility] = useState<"private" | "public">("private");
+  const [visibility, setVisibility] = useState<"private" | "public">("public");
   const [availability, setAvailability] = useState<"busy" | "free">("busy");
   const [hideFromFreebusy, setHideFromFreebusy] = useState(false);
   const [rule, setRule] = useState<"ALL" | "MAJORITY" | "QUORUM" | "ORGANIZER">("ALL");
@@ -102,7 +102,7 @@ export function EventModal(props: Props) {
       setLocation(event?.payload.location ?? "");
       setStart(inputDateTime(event?.payload.start) || props.initialStart || defaultLocalTime(1));
       setEnd(inputDateTime(event?.payload.end) || props.initialEnd || defaultLocalTime(2));
-      setVisibility(event?.payload.visibility ?? "private");
+      setVisibility(event?.payload.visibility ?? "public");
       setAvailability(event?.payload.availability ?? "busy");
       setHideFromFreebusy(event?.payload.hide_from_freebusy ?? false);
       setRule(event?.payload.confirmation_rule ?? "ALL");
@@ -223,9 +223,14 @@ export function EventModal(props: Props) {
                   <option value="free">Disponible</option>
                 </select></label>
               </div>
-              <label className="switch-row">
-                <span><strong>Ocultar en disponibilidad</strong><small>Los demás no verán si estás ocupado</small></span>
+              <label className="availability-hide-row">
                 <input type="checkbox" checked={hideFromFreebusy} onChange={(e) => setHideFromFreebusy(e.target.checked)} />
+                <span className="availability-hide-indicator" aria-hidden="true">
+                  {hideFromFreebusy && <Check size={12} strokeWidth={3} />}
+                </span>
+                <span className="availability-hide-copy">
+                  <span>Ocultar disponibilidad, los demás no verán si estás ocupado</span>
+                </span>
               </label>
             </>
           ) : (

@@ -26,10 +26,91 @@ def _without_owner_only_event_fields(value: Dict[str, Any]) -> Dict[str, Any]:
     return value
 
 
-def event_view_for_user(event: Dict[str, Any], user_id: str) -> Dict[str, Any]:
+def masked_event_view_for_user(
+    event: Dict[str, Any],
+    user_id: str,
+    calendar_shares: Dict[str, Dict[str, Dict[str, Any]]],
+) -> Optional[Dict[str, Any]]:
+    """Build the minimal representation for a private or free-busy event."""
+    if event.get("organizer") == user_id:
+        return None
+    payload = event.get("payload")
+    if not isinstance(payload, dict):
+        return None
+    start = payload.get("start")
+    end = payload.get("end")
+    if not isinstance(start, str) or not isinstance(end, str):
+        return None
+
+    shares = event_calendar_shares(event, calendar_shares)
+    permissions = [
+        share_permission_for_user(share, user_id)
+        for share in shares
+    ]
+    if not permissions:
+        if event.get("visibility", payload.get("visibility", "public")) == "private":
+            if user_id in event.get("participants", []):
+                return {
+                    "uid": event["uid"],
+                    "start": start,
+                    "end": end,
+                    "availability": "available" if payload.get("availability") == "free" else "busy",
+                    "owner": event["organizer"],
+                    "masked": True,
+                    "is_private": True,
+                }
+            return None
+        return None
+
+    if "freebusy" in permissions:
+        return {
+            "uid": event["uid"],
+            "start": start,
+            "end": end,
+            "availability": "available" if payload.get("availability") == "free" else "busy",
+            "owner": event["organizer"],
+            "masked": True,
+        }
+    if event.get("visibility", payload.get("visibility", "public")) == "private":
+        if any(permission in ("details", "edit") for permission in permissions):
+            return {
+                "uid": event["uid"],
+                "start": start,
+                "end": end,
+                "availability": "available" if payload.get("availability") == "free" else "busy",
+                "owner": event["organizer"],
+                "masked": True,
+                "is_private": True,
+            }
+    return None
+
+
+def event_view_for_user(
+    event: Dict[str, Any],
+    user_id: str,
+    calendar_shares: Optional[Dict[str, Dict[str, Dict[str, Any]]]] = None,
+) -> Dict[str, Any]:
     """Build the event representation visible to the specified user."""
     view = copy.deepcopy(event)
-    if event.get("organizer") != user_id:
+    if event.get("organizer") == user_id:
+        return view
+
+    payload = event.get("payload")
+    visibility = event.get(
+        "visibility",
+        payload.get("visibility", "public") if isinstance(payload, dict) else "public",
+    )
+    shares = event_calendar_shares(event, calendar_shares or {})
+    permissions = [
+        share_permission_for_user(share, user_id)
+        for share in shares
+    ]
+    if visibility == "private":
+        masked = masked_event_view_for_user(event, user_id, calendar_shares or {})
+        if masked is not None:
+            return masked
+        _without_owner_only_event_fields(view)
+    else:
         _without_owner_only_event_fields(view)
     return view
 
@@ -64,10 +145,18 @@ def share_permission_for_user(
     permissions = share.get("permissions")
     if isinstance(permissions, dict):
         permission = permissions.get(user_id)
-        if permission in ("freebusy", "details", "edit"):
-            return permission
+        if permission in ("freebusy", "free_busy"):
+            return "freebusy"
+        if permission in ("details", "view_details"):
+            return "details"
+        if permission == "edit":
+            return "edit"
     permission = share.get("permission")
-    return permission if permission in ("freebusy", "details", "edit") else None
+    if permission in ("freebusy", "free_busy"):
+        return "freebusy"
+    if permission in ("details", "view_details"):
+        return "details"
+    return "edit" if permission == "edit" else None
 
 
 def freebusy_event_view_for_user(
@@ -81,7 +170,7 @@ def freebusy_event_view_for_user(
     if event.get("state") in ("CANCELLED", "EXPIRED", "NOT_CONFIRMED"):
         return None
     payload = event.get("payload")
-    if not isinstance(payload, dict) or payload.get("hide_from_freebusy", False):
+    if not isinstance(payload, dict):
         return None
     start = payload.get("start")
     end = payload.get("end")
@@ -357,7 +446,7 @@ class CalendarFSM:
                 payload = self._event_payload(
                     envelope.payload,
                     default_kind=existing["kind"],
-                    default_visibility=existing.get("visibility", "private"),
+                    default_visibility=existing.get("visibility", "public"),
                     default_participants=existing["participants"],
                 )
         except ValueError as exc:
@@ -391,7 +480,7 @@ class CalendarFSM:
         if envelope.sender_id != existing["organizer"]:
             for field in _OWNER_ONLY_EVENT_FIELDS:
                 if field == "visibility":
-                    payload[field] = existing.get(field, "private")
+                    payload[field] = existing.get(field, "public")
                 elif field in existing["payload"]:
                     payload[field] = copy.deepcopy(existing["payload"][field])
                 else:
@@ -738,14 +827,26 @@ class CalendarFSM:
             if set(permissions) != set(recipients):
                 return {"code": 422, "reason": "invalid_share_permissions"}
             if any(
-                value not in ("freebusy", "details", "edit")
+                value not in ("freebusy", "free_busy", "details", "view_details", "edit")
                 for value in permissions.values()
             ):
                 return {"code": 422, "reason": "invalid_share_permissions"}
-        elif permission not in ("freebusy", "details", "edit"):
+            permissions = {
+                user: (
+                    "freebusy" if value in ("freebusy", "free_busy")
+                    else "details" if value in ("details", "view_details")
+                    else "edit"
+                )
+                for user, value in permissions.items()
+            }
+        elif permission not in ("freebusy", "free_busy", "details", "view_details", "edit"):
             return {"code": 422, "reason": "invalid_share_permission"}
         if envelope.sender_id in recipients:
             return {"code": 422, "reason": "cannot_share_with_self"}
+        if permission in ("free_busy",):
+            permission = "freebusy"
+        elif permission in ("view_details",):
+            permission = "details"
         owner_shares = self.calendar_shares.setdefault(envelope.sender_id, {})
         if not recipients:
             owner_shares.pop(calendar, None)
@@ -905,14 +1006,28 @@ class CalendarFSM:
             event = self.events[uid]
             entry = copy.deepcopy(item)
             entry["command"] = command_view_for_user(item["command"], event, user_id)
-            visible_entries.append(
-                {
-                    **entry,
-                    "event": event_view_for_user(event, user_id),
-                    "attendance": copy.deepcopy(self.attendance.get(uid, {})),
-                    "counters": copy.deepcopy(self.counters.get(uid, {})),
-                }
+            payload = event.get("payload")
+            visibility = event.get(
+                "visibility",
+                payload.get("visibility", "public") if isinstance(payload, dict) else "public",
             )
+            visible_event = event_view_for_user(event, user_id, self.calendar_shares)
+            if event["organizer"] != user_id and visibility == "private":
+                masked = masked_event_view_for_user(event, user_id, self.calendar_shares)
+                if masked is not None:
+                    visible_event = masked
+                    command_payload = entry["command"].get("payload")
+                    if isinstance(command_payload, dict):
+                        entry["command"]["payload"] = {
+                            "start": command_payload.get("start"),
+                            "end": command_payload.get("end"),
+                        }
+            visible_entries.append({
+                **entry,
+                "event": visible_event,
+                "attendance": copy.deepcopy(self.attendance.get(uid, {})),
+                "counters": copy.deepcopy(self.counters.get(uid, {})),
+            })
         page["entries"] = visible_entries
         if not include_snapshot:
             return page
@@ -927,6 +1042,12 @@ class CalendarFSM:
         }
         for uid, event in self.events.items():
             if uid in visible_events:
+                continue
+            masked = masked_event_view_for_user(
+                event, user_id, self.calendar_shares
+            )
+            if masked is not None:
+                visible_events[uid] = masked
                 continue
             masked = freebusy_event_view_for_user(
                 event, user_id, self.calendar_shares
@@ -1018,7 +1139,7 @@ class CalendarFSM:
         cls,
         value: Dict[str, Any],
         default_kind: Optional[str] = None,
-        default_visibility: str = "private",
+        default_visibility: str = "public",
         default_participants: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """Build the event data stored by the state machine."""
@@ -1172,19 +1293,52 @@ class CalendarFSM:
         event = self.events.get(command.get("uid"))
         if event is None:
             return False
+        if event["organizer"] == user_id:
+            return True
+        payload = event.get("payload")
+        visibility = event.get(
+            "visibility",
+            payload.get("visibility", "public") if isinstance(payload, dict) else "public",
+        )
+        shares = event_calendar_shares(event, self.calendar_shares)
+        permissions = [
+            share_permission_for_user(share, user_id)
+            for share in shares
+        ]
+        if "freebusy" in permissions:
+            return False
+        if visibility == "private":
+            return any(permission in ("details", "edit") for permission in permissions)
         return self._can_view_event(event, user_id)
 
     def _can_view_event(self, event: Dict[str, Any], user_id: str) -> bool:
         """Check whether the user may view the event."""
+        if event["organizer"] == user_id:
+            return True
+        payload = event.get("payload")
+        visibility = event.get(
+            "visibility",
+            payload.get("visibility", "public") if isinstance(payload, dict) else "public",
+        )
+        if visibility == "private":
+            return False
+        payload = event.get("payload")
+        visibility = event.get(
+            "visibility",
+            payload.get("visibility", "public") if isinstance(payload, dict) else "public",
+        )
+        shares = event_calendar_shares(event, self.calendar_shares)
+        permissions = [
+            share_permission_for_user(share, user_id)
+            for share in shares
+        ]
+        if "freebusy" in permissions:
+            return False
+        if visibility == "private":
+            return False
         if self._event_involves(event, user_id):
             return True
-        shares = event_calendar_shares(event, self.calendar_shares)
-        if any(
-            share_permission_for_user(share, user_id) == "freebusy"
-            for share in shares
-        ):
-            return False
-        return event.get("visibility", "private") == "public" or any(
+        return visibility == "public" and any(
             share_permission_for_user(share, user_id) in ("details", "edit")
             for share in shares
         )

@@ -18,6 +18,7 @@ from .fsm import (
     event_calendar_shares,
     event_view_for_user,
     freebusy_event_view_for_user,
+    masked_event_view_for_user,
     share_permission_for_user,
 )
 from .auth import (
@@ -122,17 +123,26 @@ def _can_view_event(
     event: Dict[str, Any], user_id: str, calendar_shares: Dict[str, Any]
 ) -> bool:
     """Check whether the user may view the event under its sharing rules."""
-    if event.get("organizer") == user_id or user_id in event.get("participants", []):
+    if event.get("organizer") == user_id:
         return True
+    payload = event.get("payload")
+    visibility = event.get(
+        "visibility",
+        payload.get("visibility", "public") if isinstance(payload, dict) else "public",
+    )
     shares = event_calendar_shares(event, calendar_shares)
-    if any(
-        share_permission_for_user(share, user_id) == "freebusy"
+    permissions = [
+        share_permission_for_user(share, user_id)
         for share in shares
-    ):
+    ]
+    if "freebusy" in permissions:
         return False
-    return event.get("visibility", "private") == "public" or any(
-        share_permission_for_user(share, user_id) in ("details", "edit")
-        for share in shares
+    if visibility == "private":
+        return False
+    if user_id in event.get("participants", []):
+        return True
+    return visibility == "public" and (
+        "details" in permissions or "edit" in permissions
     )
 
 
@@ -142,7 +152,11 @@ def _visible_snapshot(snapshot: Dict[str, Any], user_id: str) -> Dict[str, Any]:
     events = {}
     for uid, event in snapshot.get("events", {}).items():
         if _can_view_event(event, user_id, calendar_shares):
-            events[uid] = event_view_for_user(event, user_id)
+            events[uid] = event_view_for_user(event, user_id, calendar_shares)
+            continue
+        masked = masked_event_view_for_user(event, user_id, calendar_shares)
+        if masked is not None:
+            events[uid] = masked
             continue
         masked = freebusy_event_view_for_user(event, user_id, calendar_shares)
         if masked is not None:

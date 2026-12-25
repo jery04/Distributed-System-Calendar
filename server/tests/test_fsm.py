@@ -450,9 +450,20 @@ def test_calendar_share_controls_private_visibility_and_edit_access():
         "visibility": "private",
     }
     fsm.apply(event)
+    owner_snapshot = fsm.sync_for("alice")["snapshot"]
+    owner_event = owner_snapshot["events"][event["uid"]]
+    assert owner_event["payload"]["title"] == "Privado"
+    assert owner_event["payload"]["start"] == "2026-11-21T10:00:00Z"
+    assert owner_event["payload"]["end"] == "2026-11-21T11:00:00Z"
     bob_snapshot = fsm.sync_for("bob")["snapshot"]
     assert event["uid"] in bob_snapshot["events"]
     assert bob_snapshot["calendar_shares"][0]["users"] == ["bob"]
+    bob_event = bob_snapshot["events"][event["uid"]]
+    assert bob_event["masked"] is True
+    assert bob_event["is_private"] is True
+    assert "title" not in bob_event
+    assert "description" not in bob_event
+    assert "location" not in bob_event
 
     share["msg_id"] = "01J00000000000000000000037"
     share["payload"] = {
@@ -1489,6 +1500,73 @@ def test_evaluate_rejects_non_system_or_invalid_time(sender, payload, expected_r
     assert result["code"] in (403, 422)
     assert result["result"]["reason"] == expected_reason
     assert fsm.applied_index == 0
+
+
+def test_event_visibility_matrix_for_owner_details_edit_and_freebusy():
+    """Cover owner, details, edit, and freebusy visibility branches."""
+    private = {
+        "uid": "alice:private",
+        "organizer": "alice",
+        "kind": "personal",
+        "participants": [],
+        "visibility": "private",
+        "payload": {
+            "title": "Secret",
+            "description": "Hidden",
+            "location": "Hidden",
+            "start": "2026-11-21T10:00:00Z",
+            "end": "2026-11-21T11:00:00Z",
+            "visibility": "private",
+        },
+    }
+    public = {
+        **private,
+        "uid": "alice:public",
+        "visibility": "public",
+        "payload": {
+            **private["payload"],
+            "visibility": "public",
+            "title": "Public",
+        },
+    }
+    shares = {
+        "alice": {
+            "personal": {
+                "users": ["bob", "carol", "dave"],
+                "permissions": {
+                    "bob": "details",
+                    "carol": "edit",
+                    "dave": "freebusy",
+                },
+            }
+        }
+    }
+
+    owner_view = fsm_module.event_view_for_user(private, "alice", shares)
+    assert owner_view["payload"]["title"] == "Secret"
+    for recipient in ("bob", "carol"):
+        masked = fsm_module.masked_event_view_for_user(private, recipient, shares)
+        assert masked["is_private"] is True
+        assert not {"title", "description", "location"} & set(masked)
+    private_free = {
+        **private,
+        "payload": {
+            **private["payload"],
+            "availability": "free",
+        },
+    }
+    for recipient in ("bob", "carol"):
+        masked = fsm_module.masked_event_view_for_user(private_free, recipient, shares)
+        assert masked["availability"] == "available"
+        assert masked["is_private"] is True
+    freebusy = fsm_module.freebusy_event_view_for_user(private, "dave", shares)
+    assert freebusy["masked"] is True
+    assert "title" not in freebusy
+
+    bob_public = fsm_module.event_view_for_user(public, "bob", shares)
+    assert bob_public["payload"]["title"] == "Public"
+    dave_public = fsm_module.freebusy_event_view_for_user(public, "dave", shares)
+    assert dave_public["masked"] is True
 
 
 @pytest.mark.parametrize(
