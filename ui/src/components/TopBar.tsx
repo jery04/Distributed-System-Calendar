@@ -63,10 +63,10 @@ export function TopBar(props: Props) {
         <div
           className={`network-pill ${props.online ? "" : "offline"}`}
           role="status"
-          aria-label={props.online ? "Estado: Online" : "Estado: Offline"}
+          aria-label={props.online ? "Estado: En línea" : "Estado: Sin conexión"}
           title={props.syncError || undefined}
         >
-          <span className="status-dot" />{props.online ? "Online" : "Offline"}
+          <span className="status-dot" />{props.online ? "En línea" : "Sin conexión"}
         </div>
 
         <button className="icon-button theme-button" aria-label="Cambiar tema" onClick={props.onTheme}>

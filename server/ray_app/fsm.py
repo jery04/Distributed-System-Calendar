@@ -120,6 +120,10 @@ def event_view_for_user(
         for share in shares
     ]
     if visibility == "private":
+        if user_id in event.get("participants", []):
+            view = copy.deepcopy(event)
+            _without_owner_only_event_fields(view)
+            return view
         masked = masked_event_view_for_user(event, user_id, calendar_shares or {})
         if masked is not None:
             return masked
@@ -1060,7 +1064,7 @@ class CalendarFSM:
             if self._can_view_event(event, user_id)
         ]
         visible_events = {
-            uid: event_view_for_user(self.events[uid], user_id)
+            uid: event_view_for_user(self.events[uid], user_id, self.calendar_shares)
             for uid in visible_uids
         }
         for uid, event in self.events.items():
@@ -1330,6 +1334,8 @@ class CalendarFSM:
         ]
         if "freebusy" in permissions:
             return False
+        if self._event_involves(event, user_id):
+            return True
         if visibility == "private":
             return any(permission in ("details", "edit") for permission in permissions)
         return self._can_view_event(event, user_id)
@@ -1343,13 +1349,6 @@ class CalendarFSM:
             "visibility",
             payload.get("visibility", "public") if isinstance(payload, dict) else "public",
         )
-        if visibility == "private":
-            return False
-        payload = event.get("payload")
-        visibility = event.get(
-            "visibility",
-            payload.get("visibility", "public") if isinstance(payload, dict) else "public",
-        )
         shares = event_calendar_shares(event, self.calendar_shares)
         permissions = [
             share_permission_for_user(share, user_id)
@@ -1357,14 +1356,9 @@ class CalendarFSM:
         ]
         if "freebusy" in permissions:
             return False
-        if visibility == "private":
-            return False
         if self._event_involves(event, user_id):
             return True
-        return visibility == "public" and any(
-            share_permission_for_user(share, user_id) in ("details", "edit")
-            for share in shares
-        )
+        return any(permission in ("details", "edit") for permission in permissions)
 
     def _can_edit_event(self, event: Dict[str, Any], user_id: str) -> bool:
         """Check whether the user may edit the event."""

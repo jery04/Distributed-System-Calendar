@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, CircleX, Clock3, RotateCcw, X } from "lucide-react";
-import type { GroupEvent } from "../types/protocol";
+import type { CustomCalendar, GroupEvent } from "../types/protocol";
+import { formatAmPmTime } from "../lib/timeFormat";
 
 const dateFormatter = new Intl.DateTimeFormat("es", {
   day: "numeric",
@@ -8,18 +9,31 @@ const dateFormatter = new Intl.DateTimeFormat("es", {
   year: "numeric"
 });
 
-const timeFormatter = new Intl.DateTimeFormat("en-US", {
-  hour: "numeric",
-  minute: "2-digit",
-  hour12: true
-});
+function attendanceLabel(status?: string) {
+  switch (status) {
+    case "ACCEPTED":
+    case "STALE_ACCEPTED":
+    case "LATE_ACCEPTED":
+      return "Aceptó";
+    case "DECLINED":
+    case "STALE_DECLINED":
+    case "LATE_DECLINED":
+      return "Rechazó";
+    case "TENTATIVE":
+    case "STALE_TENTATIVE":
+    case "LATE_TENTATIVE":
+      return "Quizá";
+    default:
+      return "Sin votar";
+  }
+}
 
 function formatDateTime(value?: string) {
   if (!value) return "Sin fecha";
   const date = new Date(value.replace(" ", "T"));
   return Number.isNaN(date.getTime())
     ? "Fecha no válida"
-    : `${dateFormatter.format(date)}, ${timeFormatter.format(date)}`;
+    : `${dateFormatter.format(date)}, ${formatAmPmTime(date)}`;
 }
 
 function formatDateTimeRange(start?: string, end?: string) {
@@ -32,6 +46,7 @@ interface Props {
   counters: Record<string, { proposed_start?: string; proposed_end?: string }>;
   currentUser: string;
   canEdit: boolean;
+  customCalendars: CustomCalendar[];
   onClose: () => void;
   onReply: (partstat: "ACCEPTED" | "DECLINED" | "TENTATIVE") => void;
   onCounter: (start: string, end: string) => void;
@@ -49,12 +64,23 @@ export function EventDetailModal(props: Props) {
   const [counterStart, setCounterStart] = useState("");
   const [counterEnd, setCounterEnd] = useState("");
   const event = props.event;
+  useEffect(() => {
+    setCounterOpen(false);
+    setCounterStart("");
+    setCounterEnd("");
+  }, [event?.uid]);
   if (!event) return null;
   const isOrganizer = event.organizer === props.currentUser;
   const isParticipant = event.participants.includes(props.currentUser);
   const response = props.attendance[props.currentUser];
   const visibility = event.payload.visibility ?? (event.payload.privacy === "public" ? "public" : "private");
   const availability = event.payload.availability === "free" ? "free" : "busy";
+  const customCalendar = event.payload.calendar_id
+    ? props.customCalendars.find((calendar) => calendar.id === event.payload.calendar_id)
+    : undefined;
+  const calendarName = customCalendar?.name
+    ?? (event.kind === "personal" ? "Mi calendario personal" : "Reuniones de grupo");
+  const availabilityLabel = availability === "free" ? "Disponible" : "Ocupado";
   const canReply = event.kind === "group"
     && isParticipant
     && event.state !== "CANCELLED"
@@ -72,13 +98,29 @@ export function EventDetailModal(props: Props) {
   const hasFooterActions = canClosePoll || canReopen || canEditEvent || canDeleteEvent || canCancelEvent;
   const visibleCounters = Object.entries(props.counters)
     .filter(([user]) => isOrganizer || user === props.currentUser);
+  const displayState = (() => {
+    if (event.kind === "personal") {
+      if (event.state === "CANCELLED") return "CANCELADA";
+      if (event.state === "EXPIRED") return "EXPIRADA";
+      const end = event.payload.end ? new Date(event.payload.end.replace(" ", "T")) : null;
+      if (end && !Number.isNaN(end.getTime()) && end.getTime() <= Date.now()) return "REALIZADO";
+      return "PENDIENTE";
+    }
+    if (event.state === "PROPOSED") return "PENDIENTE";
+    if (event.state === "CONFIRMED") return "CONFIRMADA";
+    if (event.state === "NOT_CONFIRMED") return "NO CONFIRMADA";
+    if (event.state === "EXPIRED") return "EXPIRADA";
+    return "CANCELADA";
+  })();
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && props.onClose()}>
       <section className="detail-modal">
         <header><div><h2>{event.payload.title ?? "Reunión"}</h2></div><button className="icon-button" onClick={props.onClose}><X size={18} /></button></header>
         <div className="detail-meta">
-          <span><b>Estado</b>{event.state}</span>
-          <span><b>Secuencia</b>#{event.sequence}</span>
+          <span><b>Estado</b>{displayState}</span>
+          {isOrganizer
+            ? <span><b>Calendario</b>{calendarName}</span>
+            : <span><b>Disponibilidad</b>{availabilityLabel}</span>}
           <span><b>Organizador</b>{event.organizer}</span>
           <span><b>Horario</b>{formatDateTimeRange(event.payload.start, event.payload.end)}</span>
           {isOrganizer && event.kind === "personal" && (
@@ -101,7 +143,7 @@ export function EventDetailModal(props: Props) {
               <div className="attendee" key={user}>
                 <span className={`avatar ${user}`}>{user[0].toUpperCase()}</span>
                 <strong>{user}</strong>
-                <em>{props.attendance[user] ?? "NEEDS_ACTION"}</em>
+                <em>{attendanceLabel(props.attendance[user])}</em>
               </div>
             ))}
           </section>

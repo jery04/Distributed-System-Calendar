@@ -16,3 +16,13 @@ try {
 finally {
     Pop-Location
 }
+
+$secretPath = Join-Path $PSScriptRoot ".env.local"
+if (Test-Path $secretPath) {
+    Remove-Item -LiteralPath $secretPath -Force
+}
+
+$secretsDir = Join-Path $PSScriptRoot "deploy\.secrets"
+if (Test-Path $secretsDir) {
+    Remove-Item -LiteralPath $secretsDir -Recurse -Force
+}

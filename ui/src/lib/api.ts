@@ -82,6 +82,21 @@ export async function validateUser(user_id: string, token: string): Promise<bool
   return data.exists;
 }
 
+export async function searchUsers(query: string, token: string): Promise<string[]> {
+  const params = new URLSearchParams({ q: query });
+  const response = await fetch(`${API_BASE}/v1/users/search?${params}`, {
+    headers: authHeaders(token)
+  });
+  const data = await readJson(response) as { users?: unknown } | undefined;
+  if (!response.ok) {
+    throw new Error(`No se pudo buscar usuarios (HTTP ${response.status})`);
+  }
+  if (!data || !Array.isArray(data.users) || !data.users.every((user) => typeof user === "string")) {
+    throw new Error("El backend devolvió una respuesta inesperada.");
+  }
+  return data.users;
+}
+
 function authHeaders(token: string): HeadersInit {
   if (!token.trim()) throw new Error("Configura el token Bearer de este usuario");
   return { Authorization: `Bearer ${token.trim()}` };

@@ -1222,6 +1222,49 @@ def test_invalid_availability_window_is_rejected_without_consuming_log(window):
     assert fsm.applied_index == 0
 
 
+def test_declined_participant_still_sees_shared_confirmed_meeting():
+    """A declined vote does not remove a participant's meeting block."""
+    fsm = CalendarFSM()
+    share = request()
+    share["type"] = "SHARE_CALENDAR"
+    share["uid"] = "jery:calendar:hobbies"
+    share["payload"] = {
+        "calendar": "hobbies",
+        "users": ["carlos"],
+        "permission": "details",
+    }
+    assert fsm.apply(share)["code"] == 200
+
+    proposal = request(
+        msg_id="01J00000000000000000000171",
+        uid="jery:meeting",
+        sender="jery",
+    )
+    proposal["payload"] = {
+        "kind": "group",
+        "title": "Campeonato",
+        "start": "2026-12-27T16:00:00Z",
+        "end": "2026-12-27T19:00:00Z",
+        "calendar_id": "hobbies",
+        "participants": ["alex", "carlos", "patricia"],
+        "visibility": "private",
+    }
+    assert fsm.apply(proposal)["code"] == 200
+
+    reply = request(
+        msg_id="01J00000000000000000000172",
+        sender="carlos",
+        sequence=1,
+        uid=proposal["uid"],
+    )
+    reply["type"] = "REPLY"
+    reply["payload"] = {"partstat": "DECLINED"}
+    assert fsm.apply(reply)["code"] == 200
+
+    carlos_sync = fsm.sync_for("carlos")
+    assert proposal["uid"] in carlos_sync["snapshot"]["events"]
+
+
 def test_private_group_is_visible_only_to_organizer_and_attendees_in_sync():
     """Verify that private group is visible only to organizer and attendees in sync."""
     fsm = CalendarFSM()

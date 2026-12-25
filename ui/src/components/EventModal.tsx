@@ -273,7 +273,13 @@ export function EventModal(props: Props) {
                       <button type="button" onClick={() => void addParticipant()} disabled={checkingParticipant}>Añadir</button>
                     </div>
                     {participantError && <span className="auth-error" role="alert">{participantError}</span>}
-                    {availableParticipants.filter((user) => !participants.includes(user)).map((user) => (
+                    {availableParticipants
+                      .filter((user) => !participants.includes(user))
+                      .filter((user) => {
+                        const draft = participantDraft.trim().toLocaleLowerCase();
+                        return !draft || user.toLocaleLowerCase().startsWith(draft);
+                      })
+                      .map((user) => (
                       <button type="button" key={user} disabled={checkingParticipant} onClick={() => void addParticipant(user)}>{user}</button>
                     ))}
                   </div>

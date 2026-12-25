@@ -169,6 +169,34 @@ def test_validate_user_finds_registered_accounts(client):
     assert missing.json() == {"exists": False}
 
 
+def test_search_users_returns_registered_prefix_matches(client):
+    """Verify that user search filters registered names by prefix."""
+    registered = client.post(
+        "/v1/auth/register",
+        json={"user_id": "ana", "password": "secure password"},
+    )
+    token_headers = {
+        "Authorization": f"Bearer {registered.json()['access_token']}"
+    }
+    for user_id in ("alex", "alicia", "patricia"):
+        response = client.post(
+            "/v1/auth/register",
+            json={"user_id": user_id, "password": "secure password"},
+        )
+        assert response.status_code == 201
+
+    matches_a = client.get("/v1/users/search?q=a", headers=token_headers)
+    matches_ale = client.get("/v1/users/search?q=ale", headers=token_headers)
+
+    assert matches_a.status_code == 200
+    matches = matches_a.json()["users"]
+    assert "alex" in matches
+    assert "alicia" in matches
+    assert "patricia" not in matches
+    assert matches_ale.status_code == 200
+    assert matches_ale.json()["users"] == ["alex"]
+
+
 def test_calendar_share_rejects_unregistered_users(client):
     """Verify that calendar share rejects unregistered users."""
     body = command("01J00000000000000000000062")
@@ -413,6 +441,20 @@ def test_invalid_bearer_token_is_401_when_only_the_signer_is_configured(
 
     response = client.get(
         "/v1/status", headers={"Authorization": "Bearer not-a-token"}
+    )
+
+    assert response.status_code == 401
+    assert response.json()["detail"]["reason"] == "invalid_bearer_token"
+
+
+def test_signed_token_for_deleted_account_is_401(client):
+    """A cryptographically valid token must not revive a deleted account."""
+    from server.ray_app.auth import TokenSigner
+
+    token = TokenSigner.from_environment().issue("deleted_user")
+    response = client.get(
+        "/v1/auth/me",
+        headers={"Authorization": f"Bearer {token}"},
     )
 
     assert response.status_code == 401

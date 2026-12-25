@@ -11,6 +11,7 @@ interface Props {
   initialUsers: string[];
   initialPermissions: Record<string, CalendarSharePermission>;
   validateUser: (user: string) => Promise<boolean>;
+  searchUsers: (query: string) => Promise<string[]>;
   onClose: () => void;
   onSave: (users: string[], permissions: Record<string, CalendarSharePermission>) => void;
 }
@@ -21,6 +22,9 @@ export function ShareCalendarModal(props: Props) {
   const [permissions, setPermissions] = useState<Record<string, CalendarSharePermission>>({});
   const [userError, setUserError] = useState("");
   const [checkingUser, setCheckingUser] = useState(false);
+  const [registeredMatches, setRegisteredMatches] = useState<string[]>([]);
+  const [searchingUsers, setSearchingUsers] = useState(false);
+  const [saveError, setSaveError] = useState("");
   const previousDialog = useRef({ open: props.open, calendar: props.calendar });
 
   useEffect(() => {
@@ -33,16 +37,111 @@ export function ShareCalendarModal(props: Props) {
     setPermissions(props.initialPermissions);
     setUserError("");
     setCheckingUser(false);
+    setRegisteredMatches([]);
+    setSearchingUsers(false);
+    setSaveError("");
   }, [props.open, props.calendar, props.initialUsers, props.initialPermissions]);
+
+  useEffect(() => {
+    if (!props.open) return;
+    const normalizedQuery = query.trim().toLowerCase();
+    if (normalizedQuery.length < 3) {
+      setRegisteredMatches([]);
+      setSearchingUsers(false);
+      return;
+    }
+    let active = true;
+    setSearchingUsers(true);
+    const timeout = window.setTimeout(() => {
+      void props.searchUsers(normalizedQuery)
+        .then((matches) => {
+          if (active) {
+            setRegisteredMatches(matches);
+            setSearchingUsers(false);
+          }
+        })
+        .catch(() => {
+          if (active) {
+            setRegisteredMatches([]);
+            setSearchingUsers(false);
+          }
+        });
+    }, 120);
+    return () => {
+      active = false;
+      window.clearTimeout(timeout);
+    };
+  }, [props.open, query, props.searchUsers]);
+
+  useEffect(() => {
+    if (!saveError) return;
+    const timeout = window.setTimeout(() => setSaveError(""), 3000);
+    return () => window.clearTimeout(timeout);
+  }, [saveError]);
 
   if (!props.open || !props.calendar) return null;
 
-  const availableUsers = props.users
-    .filter((user) => user !== props.currentUser && !selectedUsers.includes(user))
-    .filter((user) => user.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  const normalizedQuery = query.trim().toLowerCase();
+  const fallbackUsers = props.users
+    .filter((user) => user.toLocaleLowerCase() !== props.currentUser.toLocaleLowerCase())
+    .filter((user) => !selectedUsers.some((selected) => selected.toLocaleLowerCase() === user.toLocaleLowerCase()))
+    .filter((user) => !normalizedQuery || user.toLocaleLowerCase().startsWith(normalizedQuery));
+  const availableUsers = (normalizedQuery ? registeredMatches : fallbackUsers)
+    .filter((user) => user.toLocaleLowerCase() !== props.currentUser.toLocaleLowerCase())
+    .filter((user) => !selectedUsers.some((selected) => selected.toLocaleLowerCase() === user.toLocaleLowerCase()))
+    .filter((user) => !normalizedQuery || user.toLocaleLowerCase().startsWith(normalizedQuery));
+  const hasEnoughSearchCharacters = normalizedQuery.length >= 3;
+
+  const submitShare = async () => {
+    setSaveError("");
+    if (normalizedQuery) {
+      if (!hasEnoughSearchCharacters) {
+        setSaveError("Escribe al menos 3 letras.");
+        return;
+      }
+      if (selectedUsers.some((user) => user.toLocaleLowerCase() === normalizedQuery)) {
+        props.onSave(
+          selectedUsers,
+          Object.fromEntries(selectedUsers.map((user) => [user, permissions[user] ?? "details"]))
+        );
+        return;
+      }
+      try {
+        if (!await props.validateUser(normalizedQuery)) {
+          setSaveError("No existe un usuario semejante.");
+          return;
+        }
+        const nextUsers = selectedUsers.includes(normalizedQuery)
+          ? selectedUsers
+          : [...selectedUsers, normalizedQuery];
+        props.onSave(
+          nextUsers,
+          Object.fromEntries(nextUsers.map((user) => [
+            user,
+            permissions[user] ?? "details"
+          ]))
+        );
+      } catch {
+        setSaveError("No se pudo verificar el usuario.");
+      }
+      return;
+    }
+    props.onSave(
+      selectedUsers,
+      Object.fromEntries(selectedUsers.map((user) => [user, permissions[user] ?? "details"]))
+    );
+  };
 
   const addUser = async (value: string) => {
     const user = value.trim().toLowerCase();
+    if (user === props.currentUser.toLocaleLowerCase()) {
+      setUserError("No puedes añadir tu propio usuario.");
+      return;
+    }
+    if (selectedUsers.some((selected) => selected.toLocaleLowerCase() === user)) {
+      setQuery("");
+      return;
+    }
     setCheckingUser(true);
     setUserError("");
     try {
@@ -53,6 +152,7 @@ export function ShareCalendarModal(props: Props) {
       setSelectedUsers((current) => current.includes(user) ? current : [...current, user]);
       setPermissions((current) => ({ ...current, [user]: current[user] ?? "details" }));
       setQuery("");
+      setSaveError("");
     } catch (error) {
       setUserError(error instanceof Error ? error.message : "No se pudo verificar el usuario.");
     } finally {
@@ -80,12 +180,19 @@ export function ShareCalendarModal(props: Props) {
               onChange={(event) => {
                 setQuery(event.target.value);
                 setUserError("");
+                setSaveError("");
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && hasEnoughSearchCharacters && availableUsers.length === 1) {
+                  event.preventDefault();
+                  void addUser(availableUsers[0]);
+                }
               }}
               placeholder="Buscar usuarios"
               autoComplete="off"
             />
           </div>
-          {query && (
+          {hasEnoughSearchCharacters && (availableUsers.length > 0 || userError) && (
             <div className="share-user-options">
               {availableUsers.map((user) => (
                 <button key={user} type="button" disabled={checkingUser} onClick={() => void addUser(user)}>
@@ -93,7 +200,6 @@ export function ShareCalendarModal(props: Props) {
                 </button>
               ))}
               {userError && <span className="auth-error" role="alert">{userError}</span>}
-              {availableUsers.length === 0 && !userError && <span className="empty">No se encontraron usuarios</span>}
             </div>
           )}
           <div className="share-user-chips" aria-label="Usuarios añadidos">
@@ -129,20 +235,19 @@ export function ShareCalendarModal(props: Props) {
               </div>
             ))}
           </div>
-          <p className="share-permission-description">
-            {selectedUsers.length === 0
-              ? "Aún no has añadido a nadie"
-              : "Configura el acceso de forma individual. El permiso afecta únicamente a ese usuario."}
+          <p className={`share-permission-description${saveError ? " save-error" : ""}`} role="status" aria-live="polite">
+            {saveError
+              ? saveError
+              : selectedUsers.length === 0
+                ? "Aún no has añadido a nadie"
+                : "Configura el acceso de forma individual. El permiso afecta únicamente a ese usuario."}
           </p>
         </div>
         <footer>
           <button className="subtle-button" onClick={props.onClose}>Cancelar</button>
           <button
             className="primary-button"
-            onClick={() => props.onSave(
-              selectedUsers,
-              Object.fromEntries(selectedUsers.map((user) => [user, permissions[user] ?? "details"]))
-            )}
+            onClick={() => void submitShare()}
           >
             Guardar
           </button>

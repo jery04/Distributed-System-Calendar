@@ -33,11 +33,29 @@ export function isEventVisibleToUser(
   attendance: Record<string, Record<string, string>>
 ) {
   const response = attendance[event.uid]?.[currentUser];
+  const hasSharedCalendarAccess = calendarShares.some((share) =>
+    share.owner === event.organizer
+    && share.users.includes(currentUser)
+    && (
+      share.calendar === event.kind
+      || share.calendar === event.payload.calendar_id
+    )
+    && ((share.permissions?.[currentUser] ?? share.permission) === "details"
+      || (share.permissions?.[currentUser] ?? share.permission) === "edit")
+  );
   if (
     event.kind === "group"
     && event.organizer !== currentUser
     && event.participants.includes(currentUser)
     && response?.endsWith("DECLINED")
+    && !hasSharedCalendarAccess
+  ) {
+    return false;
+  }
+  if (
+    event.organizer !== currentUser
+    && hasSharedCalendarAccess
+    && !visibleUsers.includes(event.organizer)
   ) {
     return false;
   }

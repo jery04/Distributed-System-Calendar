@@ -4,23 +4,18 @@ import { CalendarDays, Check, ChevronLeft, ChevronRight, Plus, Search, Share2, T
 import type { CalendarShare, CalendarSharePermission, CustomCalendar, GroupEvent, SharedCalendarId } from "../types/protocol";
 import { ShareCalendarModal } from "./ShareCalendarModal";
 import { CreateCalendarModal } from "./CreateCalendarModal";
+import { formatAmPmTime } from "../lib/timeFormat";
 
 const emptyUsers: string[] = [];
 const invitationDateFormatter = new Intl.DateTimeFormat("es", {
   day: "numeric",
   month: "short"
 });
-const invitationTimeFormatter = new Intl.DateTimeFormat("en-US", {
-  hour: "numeric",
-  minute: "2-digit",
-  hour12: true
-});
-
 function formatInvitationStart(value?: string) {
   if (!value) return "Sin fecha";
   const date = new Date(value.replace(" ", "T"));
   if (Number.isNaN(date.getTime())) return "Fecha no válida";
-  return `${invitationDateFormatter.format(date)} ${invitationTimeFormatter.format(date)}`;
+  return `${invitationDateFormatter.format(date)} ${formatAmPmTime(date)}`;
 }
 
 function LayerCheckboxIndicator({ checked, color = "var(--accent)" }: { checked: boolean; color?: string }) {
@@ -59,6 +54,7 @@ interface Props {
   sharedCalendarColors: Record<string, string>;
   shares: CalendarShare[];
   validateUser: (user: string) => Promise<boolean>;
+  searchUsers: (query: string) => Promise<string[]>;
   onSaveCalendarShare: (calendar: SharedCalendarId, users: string[], permissions: Record<string, CalendarSharePermission>) => void;
   customCalendars: CustomCalendar[];
   onAddCustomCalendar: (calendar: { name: string; color: string; visibility: "private" | "public" }) => void;
@@ -68,7 +64,8 @@ interface Props {
 
 export function Sidebar(props: Props) {
   const [createMenu, setCreateMenu] = useState(false);
-  const [userSearch, setUserSearch] = useState("");
+  const [friendSearchOpen, setFriendSearchOpen] = useState(false);
+  const [friendSearch, setFriendSearch] = useState("");
   const [shareCalendar, setShareCalendar] = useState<SharedCalendarId | null>(null);
   const [createCalendarOpen, setCreateCalendarOpen] = useState(false);
   const [deleteCalendar, setDeleteCalendar] = useState<CustomCalendar | null>(null);
@@ -148,10 +145,6 @@ export function Sidebar(props: Props) {
             );
           })}
         </div>
-      </section>
-
-      <section className="availability-search">
-        <div className="search-pill"><Search size={14} /><input value={userSearch} onChange={(event) => setUserSearch(event.target.value)} placeholder="Buscar a gente" /></div>
       </section>
 
       <section className="calendar-layers">
@@ -236,9 +229,36 @@ export function Sidebar(props: Props) {
       </section>
 
       <section className="calendar-layers">
-        <h3>Amigos</h3>
+        <div className="friends-heading">
+          <h3>Amigos</h3>
+          {friendSearchOpen && (
+            <div className="friend-search-pill">
+              <Search size={14} />
+              <input
+                autoFocus
+                value={friendSearch}
+                onChange={(event) => setFriendSearch(event.target.value)}
+                placeholder="Nombre de usuario"
+                aria-label="Filtrar amigos por nombre de usuario"
+              />
+            </div>
+          )}
+          <button
+            type="button"
+            className={`friend-search-button ${friendSearchOpen ? "open" : ""}`}
+            aria-label={friendSearchOpen ? "Cerrar búsqueda de amigos" : "Buscar amigos"}
+            title={friendSearchOpen ? "Cerrar búsqueda" : "Buscar amigos"}
+            aria-expanded={friendSearchOpen}
+            onClick={() => {
+              setFriendSearchOpen((open) => !open);
+              if (friendSearchOpen) setFriendSearch("");
+            }}
+          >
+            {friendSearchOpen ? <X size={14} /> : <Search size={14} />}
+          </button>
+        </div>
         {props.friendUsers
-          .filter((user) => user.toLocaleLowerCase().includes(userSearch.trim().toLocaleLowerCase()))
+          .filter((user) => user.toLocaleLowerCase().startsWith(friendSearch.trim().toLocaleLowerCase()))
           .map((user) => (
           <label className="friend-row" key={user}>
             <input
@@ -295,6 +315,7 @@ export function Sidebar(props: Props) {
           ]))
         }
         validateUser={props.validateUser}
+        searchUsers={props.searchUsers}
         onClose={() => setShareCalendar(null)}
         onSave={(users, permissions) => {
           if (!shareCalendar) return;

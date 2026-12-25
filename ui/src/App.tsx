@@ -10,8 +10,9 @@ import { DistributedInspector } from "./components/DistributedInspector";
 import { ulid } from "./lib/canonical";
 import { devicePublicKeyFor, ensureDeviceKeys, keyIdFor, signEnvelope } from "./lib/crypto";
 import { getCursor, getOutbox, advanceCursor, enqueue, updateOutbox } from "./lib/outbox";
-import { applyCommand, availability, getStatus, registerDeviceKey, sync as syncServer, validateSession, validateUser } from "./lib/api";
+import { applyCommand, availability, getStatus, registerDeviceKey, searchUsers, sync as syncServer, validateSession, validateUser } from "./lib/api";
 import { isEventCalendarVisible, isEventVisibleToUser } from "./lib/calendars";
+import { clearUserLocalData } from "./lib/userStorage";
 import { getSharedCalendarColors } from "./lib/sharedCalendarColors";
 import { loadCustomCalendars, saveCustomCalendars } from "./lib/customCalendars";
 import type { AuthSession } from "./lib/api";
@@ -26,11 +27,9 @@ function formatLastOpened(value: Date): string {
   const day = String(value.getDate()).padStart(2, "0");
   const month = String(value.getMonth() + 1).padStart(2, "0");
   const year = value.getFullYear();
-  const hours = value.getHours();
+  const hours = String(value.getHours()).padStart(2, "0");
   const minutes = String(value.getMinutes()).padStart(2, "0");
-  const period = hours >= 12 ? "PM" : "AM";
-  const hour12 = hours % 12 || 12;
-  return `${day}/${month}/${year} · ${hour12}:${minutes} ${period}`;
+  return `${day}/${month}/${year} · ${hours}:${minutes}`;
 }
 
 function loadLastLogin(user: string): string | null {
@@ -135,13 +134,13 @@ export default function App() {
     validateSession(session.access_token)
       .then((userId) => {
         if (active && userId !== session.user_id) {
-          localStorage.removeItem(SESSION_KEY);
+          clearUserLocalData(session.user_id);
           setSession(null);
         }
       })
       .catch(() => {
         if (active) {
-          localStorage.removeItem(SESSION_KEY);
+          clearUserLocalData(session.user_id);
           setSession(null);
         }
       })
@@ -259,6 +258,18 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
           && event.state !== "CANCELLED"
           && event.state !== "EXPIRED"
           && (!response || response === "NEEDS_ACTION");
+      })
+      .map((event) => event.uid)),
+    [accessibleEvents, attendance, user]
+  );
+  const acceptedInvitationUids = useMemo(
+    () => new Set(accessibleEvents
+      .filter((event) => {
+        const response = attendance[event.uid]?.[user];
+        return event.kind === "group"
+          && event.organizer !== user
+          && event.participants.includes(user)
+          && Boolean(response?.endsWith("ACCEPTED"));
       })
       .map((event) => event.uid)),
     [accessibleEvents, attendance, user]
@@ -384,6 +395,11 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
   const checkParticipant = useCallback((participant: string) => {
     if (!token) throw new Error("Inicia sesión para verificar participantes.");
     return validateUser(participant, token);
+  }, [token]);
+
+  const searchRegisteredUsers = useCallback((query: string) => {
+    if (!token) throw new Error("Inicia sesión para buscar usuarios.");
+    return searchUsers(query, token);
   }, [token]);
 
   const title = date.toLocaleDateString("es", { month: "long", year: "numeric" });
@@ -676,7 +692,7 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
       setOnline(true);
       const staleOutboxItems = getOutbox().filter((item) => item.state === "STALE");
       setSyncError(staleOutboxItems.length > 0
-        ? "Se rechazó un cambio por secuencia obsoleta. El calendario se sincronizó; revisa el Outbox y vuelve a aplicar la edición."
+        ? "Se rechazó un cambio por secuencia obsoleta. El calendario se sincronizó; revisa la bandeja de sincronización y vuelve a aplicar la edición."
         : "");
       setOutbox(getOutbox());
     } catch (error) {
@@ -915,6 +931,7 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
           showCancelled={showCancelled} onShowCancelled={setShowCancelled} view={view}
           currentUser={user} friendUsers={friendUsers} shareUsers={shareUsers} sharedCalendarColors={sharedCalendarColors} shares={calendarShares}
           validateUser={checkParticipant}
+          searchUsers={searchRegisteredUsers}
           onSaveCalendarShare={saveCalendarShare}
           customCalendars={customCalendars}
           onAddCustomCalendar={addCustomCalendar}
@@ -937,6 +954,7 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
         <div className={`calendar-transition calendar-${navDirection}`} key={`${view}-${date.toISOString().slice(0, 10)}`}>
           <CalendarGrid view={view} date={date} events={visibleEvents} personalEvents={personalEvents}
             pendingInvitationUids={pendingInvitationUids}
+            acceptedInvitationUids={acceptedInvitationUids}
             customCalendars={customCalendars}
             busyUsers={selectedFriendUsers} personalVisible={personalVisible} groupVisible={groupVisible} currentUser={user} sharedCalendarColors={sharedCalendarColors} showCancelled={showCancelled}
               onSelect={setDetailEvent} onQuickCreate={(_day, start, end) => {
@@ -957,7 +975,7 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
         onClose={() => { setCreateOpen(false); setEditingEvent(null); }} onSavePersonal={savePersonal} onSaveGroup={saveGroup} />
       <EventDetailModal event={currentDetailEvent} attendance={currentDetailEvent ? attendance[currentDetailEvent.uid] ?? {} : {}}
         counters={currentDetailEvent ? counters[currentDetailEvent.uid] ?? {} : {}}
-        currentUser={user} canEdit={canEditDetailEvent}
+        currentUser={user} canEdit={canEditDetailEvent} customCalendars={customCalendars}
         onClose={() => setDetailEvent(null)} onReply={sendReply}
         onCounter={(start, end) => sendSimpleCommand("COUNTER", { start, end })}
         onAcceptCounter={(counterUser) => sendSimpleCommand("REANCHOR", { counterUser })}

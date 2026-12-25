@@ -89,9 +89,16 @@ def authenticated_user(authorization: Optional[str] = Header(default=None)) -> s
         ) from exc
     if signer is not None:
         try:
-            return signer.authenticate(token.strip())
+            user_id = signer.authenticate(token.strip())
         except ValueError:
             pass
+        else:
+            if user_id not in _account_snapshot():
+                raise HTTPException(
+                    status_code=401,
+                    detail={"reason": "invalid_bearer_token"},
+                )
+            return user_id
 
     try:
         registry = TokenRegistry.from_environment()
@@ -137,13 +144,11 @@ def _can_view_event(
     ]
     if "freebusy" in permissions:
         return False
-    if visibility == "private":
-        return False
     if user_id in event.get("participants", []):
         return True
-    return visibility == "public" and (
-        "details" in permissions or "edit" in permissions
-    )
+    if "details" in permissions or "edit" in permissions:
+        return True
+    return False
 
 
 def _visible_snapshot(snapshot: Dict[str, Any], user_id: str) -> Dict[str, Any]:
@@ -424,6 +429,21 @@ if app is not None:
         except ValueError:
             return {"exists": False}
         return {"exists": candidate in _registered_user_ids()}
+
+    @app.get("/v1/users/search")
+    def search_users(
+        q: str = "",
+        user_id: str = Depends(authenticated_user),
+    ):
+        """Return registered user IDs that start with the search text."""
+        del user_id
+        query = q.strip().lower()
+        matches = (
+            candidate
+            for candidate in _registered_user_ids()
+            if not query or candidate.startswith(query)
+        )
+        return {"users": sorted(matches)[:20]}
 
     @app.post("/v1/keys")
     def register_device_key(
