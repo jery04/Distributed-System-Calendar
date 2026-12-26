@@ -253,6 +253,8 @@ def test_freebusy_shared_events_are_redacted_from_calendar_reads(client):
         "end": "2026-11-21T11:00:00Z",
         "availability": "available",
         "owner": "alice",
+        "kind": "personal",
+        "calendar_id": "health",
         "masked": True,
         "permission": "freebusy",
     }

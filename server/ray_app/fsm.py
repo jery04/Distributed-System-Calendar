@@ -66,7 +66,7 @@ def masked_event_view_for_user(
         return None
 
     if "freebusy" in permissions:
-        return {
+        view = {
             "uid": event["uid"],
             "start": start,
             "end": end,
@@ -76,8 +76,10 @@ def masked_event_view_for_user(
             "calendar_id": payload.get("calendar_id"),
             "masked": True,
             "permission": "freebusy",
-            "availability_hidden": payload.get("hide_from_freebusy") is True,
         }
+        if payload.get("hide_from_freebusy") is True:
+            view["availability_hidden"] = True
+        return view
     if event.get("visibility", payload.get("visibility", "public")) == "private":
         if any(permission in ("details", "edit") for permission in permissions):
             if payload.get("hide_from_freebusy") is True:
@@ -130,6 +132,8 @@ def event_view_for_user(
         _without_owner_only_event_fields(view)
     else:
         _without_owner_only_event_fields(view)
+        if isinstance(payload, dict) and payload.get("hide_from_freebusy") is True:
+            view["availability_hidden"] = True
     return view
 
 
@@ -204,7 +208,7 @@ def freebusy_event_view_for_user(
         for share in event_calendar_shares(event, calendar_shares)
     ):
         return None
-    return {
+    view = {
         "uid": event["uid"],
         "start": start,
         "end": end,
@@ -214,8 +218,10 @@ def freebusy_event_view_for_user(
         "calendar_id": payload.get("calendar_id"),
         "masked": True,
         "permission": "freebusy",
-        "availability_hidden": payload.get("hide_from_freebusy") is True,
     }
+    if payload.get("hide_from_freebusy") is True:
+        view["availability_hidden"] = True
+    return view
 
 
 def command_view_for_user(

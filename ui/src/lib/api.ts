@@ -192,7 +192,14 @@ export async function applyCommand(command: Envelope, token: string): Promise<Co
       throw new Error(`El backend devolvió una respuesta no JSON (HTTP ${response.status}).`);
     }
     const detail = (data as { detail?: unknown }).detail;
-    return { ...((detail ?? data) as Record<string, unknown>), code: response.status } as CommandResponse;
+    const normalized = (
+      detail !== null && typeof detail === "object" ? detail : data
+    ) as Record<string, unknown>;
+    return {
+      ...normalized,
+      detail: normalized,
+      code: response.status
+    } as CommandResponse;
   }
   if (!data || typeof data !== "object") {
     throw new Error("El backend devolvió una respuesta inesperada.");

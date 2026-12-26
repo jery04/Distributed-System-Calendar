@@ -44,6 +44,9 @@ def test_api_client_fails_over_across_three_bases_and_guards_session():
     app = (UI / "src" / "App.tsx").read_text(encoding="utf-8")
     assert "error instanceof ApiError" in app
     assert "error.status === 401" in app
+    # Any 5xx on a command must stay retryable instead of parking the outbox.
+    assert "response.code >= 500" in app
+    assert 'state: "503 Retry"' in app
 
 
 def test_built_ui_bundle_contains_all_three_api_bases():

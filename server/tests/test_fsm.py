@@ -456,7 +456,7 @@ def test_hidden_private_event_with_details_share_is_rendered_normally():
     assert fsm.apply(event)["code"] == 200
 
     viewer_event = fsm.sync_for("bob")["snapshot"]["events"][event["uid"]]
-    assert viewer_event["masked"] is not True
+    assert viewer_event.get("masked") is not True
     assert viewer_event["payload"]["title"] == "Privado normal"
     assert "availability_hidden" not in viewer_event
 
@@ -1330,15 +1330,26 @@ def test_private_group_is_visible_only_to_organizer_and_attendees_in_sync():
 def test_public_event_is_visible_to_other_users_in_sync():
     """Verify that public event is visible to other users in sync."""
     fsm = CalendarFSM()
-    event = request()
+    share = request(msg_id="01J00000000000000000000017")
+    share["type"] = "SHARE_CALENDAR"
+    share["uid"] = "alice:calendar:personal"
+    share["payload"] = {
+        "calendar": "personal",
+        "users": ["bob"],
+        "permission": "details",
+    }
+    assert fsm.apply(share)["code"] == 200
+    event = request(msg_id="01J00000000000000000000018")
     event["payload"] = {
         "title": "Public",
         "visibility": "public",
     }
 
-    fsm.apply(event)
+    assert fsm.apply(event)["code"] == 200
 
-    assert fsm.sync_for("bob")["entries"][0]["command"]["uid"] == event["uid"]
+    viewer = fsm.sync_for("bob")
+    assert viewer["entries"][0]["command"]["uid"] == event["uid"]
+    assert viewer["snapshot"]["events"][event["uid"]]["payload"]["title"] == "Public"
 
 
 def test_public_event_description_is_shared_but_owner_settings_are_redacted():

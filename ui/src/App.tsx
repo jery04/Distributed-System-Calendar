@@ -541,9 +541,9 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
             } else {
               updateOutbox(item.envelope.msg_id, { state: "409 Conflict", error: reason });
             }
-          } else if (response.code === 503) {
+          } else if (response.code >= 500) {
             blockedEvents.add(item.envelope.uid);
-            updateOutbox(item.envelope.msg_id, { state: "503 Retry", attempts: item.attempts + 1, error: String(response.result?.reason ?? "") });
+            updateOutbox(item.envelope.msg_id, { state: "503 Retry", attempts: item.attempts + 1, error: String(response.result?.reason ?? response.detail?.reason ?? `HTTP ${response.code}`) });
           } else {
             updateOutbox(item.envelope.msg_id, { state: "Rejected", error: String(response.result?.reason ?? response.detail?.reason ?? `HTTP ${response.code}`) });
           }
