@@ -89,27 +89,127 @@ verify_event_sync() {
     'import json,sys; d=json.load(sys.stdin); uid=sys.argv[1]; assert uid in d.get("snapshot", {}).get("events", {}), "event missing from authorized sync snapshot"' \
     "$uid"
 }
-write_and_check() {
+send_command() {
   local pair_number="$1"
-  local uid="alice:${RUN_ID}-${pair_number}"
-  local msg_id="${RUN_ID}-${pair_number}"
-  local sent_at
-  local start
-  local end
+  local suffix="$2"
+  local type="$3"
+  local uid="$4"
+  local sequence="$5"
+  local payload="$6"
+  local expected_dedup="${7:-}"
+  local body
   local response
-  sent_at="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-  # Every pair needs its own window: the events stay in the state machine, and
-  # reusing one window would make every event after the first collide with the
-  # organizer's own calendar (409 organizer_schedule_conflict).
-  start="$(date -u -d "@$(( $(date -u -d '2026-11-22T00:00:00Z' +%s) + pair_number * 86400 ))" '+%Y-%m-%dT%H:%M:%SZ')"
-  end="$(date -u -d "@$(( $(date -u -d '2026-11-22T00:00:00Z' +%s) + pair_number * 86400 + 3600 ))" '+%Y-%m-%dT%H:%M:%SZ')"
+  body="$(python3 - "$RUN_ID" "$pair_number" "$suffix" "$type" "$uid" "$sequence" "$payload" <<'PY'
+import json
+import sys
+
+run_id, pair, suffix, kind, uid, sequence, payload = sys.argv[1:8]
+print(json.dumps({
+    "deployment_id": "dep1",
+    "group_id": "team",
+    "msg_id": f"{run_id}-p{pair}-{suffix}",
+    "type": kind,
+    "uid": uid,
+    "sender_id": "alice",
+    "key_id": "key1",
+    "sequence": int(sequence),
+    "seen_sequence": 0,
+    "client_sent_at": "2026-11-22T00:00:00Z",
+    "payload": json.loads(payload),
+}))
+PY
+)" || return 1
   response="$(curl -fsS -X POST "$API_URL/v1/commands" \
     -H "$AUTH_HEADER" \
     -H 'Content-Type: application/json' \
-    -d "{\"deployment_id\":\"dep1\",\"group_id\":\"team\",\"msg_id\":\"$msg_id\",\"type\":\"REQUEST\",\"uid\":\"$uid\",\"sender_id\":\"alice\",\"key_id\":\"key1\",\"sequence\":1,\"seen_sequence\":0,\"client_sent_at\":\"$sent_at\",\"payload\":{\"title\":\"Prueba de resiliencia\",\"start\":\"$start\",\"end\":\"$end\",\"visibility\":\"private\"}}")" \
-    || return 1
+    -d "$body")" || return 1
   printf '%s' "$response" | python3 -c \
-    'import json,sys; d=json.load(sys.stdin); assert d.get("code") == 200, d' \
+    'import json,sys
+d=json.load(sys.stdin)
+assert d.get("code") == 200, d
+if sys.argv[1] == "deduplicated":
+    assert d.get("deduplicated") is True, d' "$expected_dedup"
+}
+write_and_check() {
+  local pair_number="$1"
+  local uid="alice:${RUN_ID}-${pair_number}"
+  local group_uid="${uid}-group"
+  local base_epoch offset
+  local start end group_start group_end counter_start counter_end
+  local busy_start busy_end busy_query_start busy_query_end
+  base_epoch="$(date -u -d '2030-01-01T00:00:00Z' +%s)"
+  # Every pair needs its own windows: the events stay in the state machine, and
+  # reusing one window would make every event after the first collide with the
+  # organizer's own calendar (409 organizer_schedule_conflict).
+  offset=$((base_epoch + pair_number * 86400))
+  start="$(date -u -d "@$offset" '+%Y-%m-%dT%H:%M:%SZ')"
+  end="$(date -u -d "@$((offset + 3600))" '+%Y-%m-%dT%H:%M:%SZ')"
+  group_start="$(date -u -d "@$((offset + 7200))" '+%Y-%m-%dT%H:%M:%SZ')"
+  group_end="$(date -u -d "@$((offset + 10800))" '+%Y-%m-%dT%H:%M:%SZ')"
+  counter_start="$(date -u -d "@$((offset + 14400))" '+%Y-%m-%dT%H:%M:%SZ')"
+  counter_end="$(date -u -d "@$((offset + 18000))" '+%Y-%m-%dT%H:%M:%SZ')"
+  busy_start="$(date -u -d "@$((offset + 21600))" '+%Y-%m-%dT%H:%M:%SZ')"
+  busy_end="$(date -u -d "@$((offset + 25200))" '+%Y-%m-%dT%H:%M:%SZ')"
+  busy_query_start="$(date -u -d "@$((offset + 22500))" '+%Y-%m-%dT%H:%M:%SZ')"
+  busy_query_end="$(date -u -d "@$((offset + 24300))" '+%Y-%m-%dT%H:%M:%SZ')"
+
+  # A personal event created, edited, and used to verify the outbox/sync path.
+  send_command "$pair_number" personal-create REQUEST "$uid" 1 \
+    "{\"kind\":\"personal\",\"title\":\"Prueba de resiliencia\",\"description\":\"Origen\",\"start\":\"$start\",\"end\":\"$end\",\"visibility\":\"private\"}" \
+    || return 1
+  send_command "$pair_number" personal-create REQUEST "$uid" 1 \
+    "{\"kind\":\"personal\",\"title\":\"Prueba de resiliencia\",\"description\":\"Origen\",\"start\":\"$start\",\"end\":\"$end\",\"visibility\":\"private\"}" \
+    deduplicated || return 1
+  send_command "$pair_number" personal-edit REQUEST "$uid" 2 \
+    "{\"kind\":\"personal\",\"title\":\"Prueba editada\",\"description\":\"Editada\",\"start\":\"$start\",\"end\":\"$end\",\"visibility\":\"private\"}" \
+    || return 1
+
+  # Exercise every event lifecycle command against the surviving quorum.
+  send_command "$pair_number" group-create REQUEST "$group_uid" 1 \
+    "{\"kind\":\"group\",\"title\":\"Reunion de resiliencia\",\"start\":\"$group_start\",\"end\":\"$group_end\",\"participants\":[\"alice\"],\"confirmation_rule\":\"ORGANIZER\",\"visibility\":\"private\"}" \
+    || return 1
+  send_command "$pair_number" group-counter1 COUNTER "$group_uid" 2 \
+    "{\"proposed_start\":\"$counter_start\",\"proposed_end\":\"$counter_end\"}" \
+    || return 1
+  send_command "$pair_number" group-decline DECLINECOUNTER "$group_uid" 3 \
+    '{"counter_user":"alice"}' || return 1
+  send_command "$pair_number" group-counter2 COUNTER "$group_uid" 4 \
+    "{\"proposed_start\":\"$counter_start\",\"proposed_end\":\"$counter_end\"}" \
+    || return 1
+  send_command "$pair_number" group-reanchor REANCHOR "$group_uid" 5 \
+    '{"counter_user":"alice"}' || return 1
+  send_command "$pair_number" group-reply REPLY "$group_uid" 5 \
+    '{"partstat":"ACCEPTED"}' || return 1
+  send_command "$pair_number" group-close CLOSE_POLL "$group_uid" 6 \
+    '{}' || return 1
+  send_command "$pair_number" group-reopen REOPEN "$group_uid" 7 \
+    '{"reask":true}' || return 1
+  send_command "$pair_number" group-cancel CANCEL "$group_uid" 8 \
+    '{}' || return 1
+
+  # Busy updates and availability/conflicts reads.
+  send_command "$pair_number" busy BUSY_UPDATE "${uid}-busy" 1 \
+    "{\"pub_seq\":$pair_number,\"windows\":[{\"start\":\"$busy_start\",\"end\":\"$busy_end\",\"availability\":\"busy\"}]}" \
+    || return 1
+
+  curl -fsS -H "$AUTH_HEADER" "$API_URL/v1/auth/me" \
+    | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("user_id") == "alice", d' \
+    || return 1
+  curl -fsS -X POST "$API_URL/v1/users/validate" \
+    -H "$AUTH_HEADER" -H 'Content-Type: application/json' \
+    -d '{"user_id":"alice"}' \
+    | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("exists") is True, d' \
+    || return 1
+  curl -fsS -H "$AUTH_HEADER" "$API_URL/v1/kv/$uid" \
+    | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("found") is True, d' \
+    || return 1
+  curl -fsS -H "$AUTH_HEADER" \
+    "$API_URL/v1/availability?users=alice&start=$busy_query_start&end=$busy_query_end" \
+    | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("users", {}).get("alice") == "busy", d' \
+    || return 1
+  curl -fsS -H "$AUTH_HEADER" \
+    "$API_URL/v1/conflicts?user=alice&start=$busy_query_start&end=$busy_query_end" \
+    | python3 -c 'import json,sys; d=json.load(sys.stdin); assert any(item.get("availability") == "busy" for item in d.get("conflicts", [])), d' \
     || return 1
   verify_event_sync "$uid"
 }

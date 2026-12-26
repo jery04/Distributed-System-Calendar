@@ -10,7 +10,7 @@ import { DistributedInspector } from "./components/DistributedInspector";
 import { ulid } from "./lib/canonical";
 import { devicePublicKeyFor, ensureDeviceKeys, keyIdFor, signEnvelope } from "./lib/crypto";
 import { getCursor, getOutbox, advanceCursor, enqueue, updateOutbox } from "./lib/outbox";
-import { applyCommand, availability, getStatus, registerDeviceKey, searchUsers, sync as syncServer, validateSession, validateUser } from "./lib/api";
+import { applyCommand, availability, getStatus, registerDeviceKey, searchUsers, sync as syncServer, validateSession, validateUser, ApiError } from "./lib/api";
 import { isEventCalendarVisible, isEventVisibleToUser } from "./lib/calendars";
 import { clearUserLocalData } from "./lib/userStorage";
 import { getSharedCalendarColors } from "./lib/sharedCalendarColors";
@@ -138,8 +138,12 @@ export default function App() {
           setSession(null);
         }
       })
-      .catch(() => {
-        if (active) {
+      .catch((error: unknown) => {
+        if (
+          active
+          && error instanceof ApiError
+          && (error.status === 401 || error.status === 403)
+        ) {
           clearUserLocalData(session.user_id);
           setSession(null);
         }

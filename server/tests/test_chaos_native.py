@@ -227,6 +227,20 @@ if path == "/v1/status":
             "applied_index": len(state["seen_msg_ids"]),
         }}
     )
+if path == "/v1/auth/me":
+    emit({{"user_id": "alice"}})
+if path == "/v1/users/validate":
+    emit({{"exists": True}})
+if path == "/v1/availability":
+    emit({{"users": {{"alice": "busy"}}, "as_of": len(state["seen_msg_ids"])}})
+if path == "/v1/conflicts":
+    emit(
+        {{
+            "user": "alice",
+            "conflicts": [{{"availability": "busy"}}],
+            "as_of": len(state["seen_msg_ids"]),
+        }}
+    )
 if path.startswith("/v1/kv/"):
     uid = urllib.parse.unquote(path[len("/v1/kv/"):])
     emit({{"found": uid in state["seen_uids"]}})
@@ -245,7 +259,11 @@ if path == "/v1/commands" and method == "POST":
     duplicate = msg_id in state["seen_msg_ids"]
     if not duplicate:
         state["seen_msg_ids"].append(msg_id)
-        if uid and uid not in state["seen_uids"]:
+        if (
+            payload.get("type") == "REQUEST"
+            and uid
+            and uid not in state["seen_uids"]
+        ):
             state["seen_uids"].append(uid)
     emit(
         {{
@@ -406,8 +424,11 @@ def test_caos_any_two_exercises_all_28_pairs_of_the_eight_containers(tmp_path):
     }
     assert stop_pairs == expected_pairs
     state = json.loads(state_file.read_text(encoding="utf-8"))
-    assert len(state["seen_msg_ids"]) == 28
-    assert len(state["seen_uids"]) == 28
+    # Every pair confirms 12 distinct commands (personal create/edit, group
+    # create/counter/decline-counter/counter/reanchor/reply/close/reopen/cancel
+    # and a BUSY_UPDATE) and creates two REQUEST events.
+    assert len(state["seen_msg_ids"]) == 28 * 12
+    assert len(state["seen_uids"]) == 28 * 2
     assert all(
         container["running"] for container in state["containers"].values()
     )

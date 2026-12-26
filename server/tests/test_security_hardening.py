@@ -266,6 +266,45 @@ def test_commands_require_valid_signature_once_a_key_is_registered(client):
     ).status_code == 200
 
 
+def test_command_key_snapshot_failure_fails_closed_without_proposing(
+    client, monkeypatch
+):
+    """Verify a failed key lookup blocks the command instead of skipping signatures."""
+    from server.ray_app.raft_cluster import NoLeaderError
+
+    class KeyLookupFailingCluster:
+        def __init__(self, error):
+            self.error = error
+            self.proposed = []
+
+        def device_keys_snapshot(self, user_id):
+            del user_id
+            raise self.error
+
+        def propose(self, command):
+            self.proposed.append(command)
+            return {
+                "code": 200,
+                "deduplicated": False,
+                "applied_index": 1,
+                "result": {"ok": True},
+            }
+
+    for error in (NoLeaderError("raft: no leader available"), TimeoutError("slow")):
+        cluster = KeyLookupFailingCluster(error)
+        api.set_cluster(cluster)
+        try:
+            response = client.post(
+                "/v1/commands",
+                json=_command(msg_id="01J00000000000000000000122"),
+                headers=_headers(),
+            )
+        finally:
+            api.set_cluster(None)
+        assert response.status_code == 503
+        assert cluster.proposed == []
+
+
 def test_strict_signature_mode_rejects_unsigned_commands_without_keys(client, monkeypatch):
     """Verify operators can require signatures even before key registration."""
     monkeypatch.setenv("SDCAL_REQUIRE_SIGNATURES", "1")

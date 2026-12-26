@@ -36,7 +36,9 @@ INTERNAL_TOKEN_FILE=secrets/internal-token
   already degraded. `down --host` stops **all** replicas placed on that host;
   a placement with two replicas on one host loses both at once.
 - APIs are stateless and hold no calendar data; restarting them does not affect
-  consensus, but clients must be pointed at a live API entry.
+  consensus, but clients must be pointed at a live API entry. The reference UI
+  fails over across its `/api/1..3` proxy bases, so losing two APIs still
+  leaves one serving browser requests.
 - Replicas own an exclusive SQLite sidecar lock (`n*.db.lock`). Never start a
   second process on the same database, and never delete `n*.db` while the
   replica process is running. `sdcalctl down` now waits until the process has
