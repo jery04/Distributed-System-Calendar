@@ -4,7 +4,7 @@ import { CalendarPlus, X } from "lucide-react";
 interface Props {
   open: boolean;
   onClose: () => void;
-  onSave: (calendar: { name: string; color: string; visibility: "private" | "public" }) => void;
+  onSave: (calendar: { name: string; color: string }) => void;
 }
 
 const calendarColors = ["#81c995", "#c58af9", "#e5a84b", "#f28b82", "#dc5f67", "#4db6ac"];
@@ -12,13 +12,11 @@ const calendarColors = ["#81c995", "#c58af9", "#e5a84b", "#f28b82", "#dc5f67", "
 export function CreateCalendarModal(props: Props) {
   const [name, setName] = useState("");
   const [color, setColor] = useState(calendarColors[0]);
-  const [visibility, setVisibility] = useState<"private" | "public">("public");
 
   useEffect(() => {
     if (!props.open) return;
     setName("");
     setColor(calendarColors[0]);
-    setVisibility("public");
   }, [props.open]);
 
   if (!props.open) return null;
@@ -52,15 +50,6 @@ export function CreateCalendarModal(props: Props) {
               />
             ))}
           </div>
-          <label htmlFor="calendar-visibility">Visibilidad</label>
-          <select
-            id="calendar-visibility"
-            value={visibility}
-            onChange={(event) => setVisibility(event.target.value as "private" | "public")}
-          >
-            <option value="private">Privado</option>
-            <option value="public">Público</option>
-          </select>
         </div>
         <footer>
           <button className="subtle-button" type="button" onClick={props.onClose}>Cancelar</button>
@@ -68,7 +57,7 @@ export function CreateCalendarModal(props: Props) {
             className="primary-button"
             type="button"
             disabled={!name.trim()}
-            onClick={() => props.onSave({ name: name.trim(), color, visibility })}
+            onClick={() => props.onSave({ name: name.trim(), color })}
           >
             Crear calendario
           </button>

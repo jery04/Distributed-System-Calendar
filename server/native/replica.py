@@ -18,6 +18,7 @@ from server.ray_app.http_security import (
     SecurityMiddleware,
     max_request_bytes_from_environment,
 )
+from server.ray_app.fsm import MAX_SYNC_LIMIT, MAX_SYNC_WAIT_SECONDS
 from server.ray_app.raft_actor import RaftReplica
 
 from .auth import (
@@ -55,6 +56,8 @@ class ReplicaRuntime:
         self.replica_id = replica_id
         self.tick_interval = tick_interval
         self._lock = threading.RLock()
+        self._applied_changed = threading.Condition(self._lock)
+        self._last_observed_applied = self._applied_index()
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._closed = False
@@ -106,6 +109,7 @@ class ReplicaRuntime:
                 finished = time.monotonic()
                 held += finished - acquired
                 self._observe_consensus()
+                self._notify_applied()
         held = self._deliver_rounds(outbound, held)
         self.metrics.record_tick(
             acquired - started, held, time.monotonic() - started
@@ -126,6 +130,7 @@ class ReplicaRuntime:
                 outbound = self._drain_outbound()
             finally:
                 self._observe_consensus()
+                self._notify_applied()
         if outbound:
             self._deliver_rounds(outbound, 0.0)
         return reply
@@ -149,6 +154,7 @@ class ReplicaRuntime:
             finally:
                 held += time.monotonic() - acquired
                 self._observe_consensus()
+                self._notify_applied()
         self._deliver_rounds(outbound, held)
         if result is None and index is not None and term is not None:
             with self._lock:
@@ -196,12 +202,56 @@ class ReplicaRuntime:
         limit: int = 100,
         user_id: Optional[str] = None,
         include_snapshot: bool = True,
+        wait_timeout: float = 0,
     ) -> Dict[str, Any]:
-        """Return one synchronization page while holding the lock."""
-        with self._lock:
+        """Wait briefly for an applied entry, then return one sync page."""
+        if (
+            not isinstance(wait_timeout, (int, float))
+            or isinstance(wait_timeout, bool)
+            or wait_timeout < 0
+            or wait_timeout > MAX_SYNC_WAIT_SECONDS
+        ):
+            raise ValueError("invalid_sync_wait")
+        if (
+            not isinstance(limit, int)
+            or isinstance(limit, bool)
+            or limit <= 0
+            or limit > MAX_SYNC_LIMIT
+        ):
+            raise ValueError("invalid_sync_limit")
+        if not isinstance(since, int) or isinstance(since, bool) or since < 0:
+            raise ValueError("invalid_sync_cursor")
+        with self._applied_changed:
+            if (
+                not include_snapshot
+                and self._applied_index() <= since
+                and wait_timeout
+            ):
+                self._applied_changed.wait_for(
+                    lambda: self._applied_index() > since,
+                    timeout=wait_timeout,
+                )
             return self.replica.sync(
                 since, limit, user_id, include_snapshot
             )
+
+    def _applied_index(self) -> int:
+        """Read the applied index from the consensus status."""
+        status_method = getattr(self.replica, "status", None)
+        if not callable(status_method):
+            return 0
+        status = status_method()
+        if not isinstance(status, dict):
+            return 0
+        index = status.get("last_applied", 0)
+        return index if isinstance(index, int) and not isinstance(index, bool) else 0
+
+    def _notify_applied(self) -> None:
+        """Wake sync waiters only after the committed index advances."""
+        index = self._applied_index()
+        if index > self._last_observed_applied:
+            self._last_observed_applied = index
+            self._applied_changed.notify_all()
 
     def metrics_snapshot(self) -> Dict[str, Any]:
         """Return this replica's instrumented tick and RPC metrics."""
@@ -280,6 +330,7 @@ class ReplicaRuntime:
                 finally:
                     held += time.monotonic() - acquired
                     self._observe_consensus()
+                    self._notify_applied()
         return held
 
     def _send_order(self, outbound: List[Any]) -> List[Any]:
@@ -525,12 +576,13 @@ def create_replica_app(
         limit: int = 100,
         user_id: Optional[str] = None,
         include_snapshot: bool = True,
+        wait_timeout: float = 0,
         _: None = Depends(require_internal_token),
     ) -> Dict[str, Any]:
         """Return synchronization data after the supplied cursor."""
         try:
             return runtime.sync(
-                since, limit, user_id, include_snapshot
+                since, limit, user_id, include_snapshot, wait_timeout
             )
         except ValueError as exc:
             raise HTTPException(

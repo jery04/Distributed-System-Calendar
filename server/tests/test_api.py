@@ -1,5 +1,7 @@
 """Tests api behavior and its edge cases."""
 import json
+import threading
+import time
 
 from fastapi.testclient import TestClient
 import pytest
@@ -81,6 +83,44 @@ def test_sync_rejects_limits_over_one_thousand(client):
 
     assert response.status_code == 422
     assert response.json()["detail"]["reason"] == "invalid_sync_limit"
+
+
+def test_incremental_sync_wait_wakes_after_a_committed_command(client):
+    """Verify local incremental sync wakes as soon as state advances."""
+    responses = []
+    request_started = threading.Event()
+
+    def wait_for_sync():
+        request_started.set()
+        responses.append(
+            client.get(
+                "/v1/sync?since=0&include_snapshot=false",
+                headers=headers("bob"),
+            )
+        )
+
+    thread = threading.Thread(target=wait_for_sync)
+    thread.start()
+    assert request_started.wait(timeout=1)
+    time.sleep(0.05)
+
+    command_response = client.post(
+        "/v1/commands",
+        json=personal_command(
+            "01J00000000000000000000003",
+            "alice",
+            "alice:sync-wakeup",
+            "2026-11-21T10:00:00Z",
+            "2026-11-21T11:00:00Z",
+        ),
+        headers=headers("alice"),
+    )
+    thread.join(timeout=1.5)
+
+    assert command_response.status_code == 200
+    assert not thread.is_alive()
+    assert responses[0].status_code == 200
+    assert responses[0].json()["as_of"] > 0
 
 
 def test_token_registry_reads_current_environment(monkeypatch):

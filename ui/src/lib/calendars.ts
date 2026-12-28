@@ -89,3 +89,65 @@ export function isEventVisibleToUser(
       )
     );
 }
+
+export function maskDeclinedSharedEvent(
+  event: GroupEvent,
+  currentUser: string,
+  visibleUsers: string[],
+  calendarShares: CalendarShare[],
+  attendance: Record<string, Record<string, string>>
+): GroupEvent {
+  const response = attendance[event.uid]?.[currentUser];
+  if (
+    event.kind !== "group"
+    || event.organizer === currentUser
+    || !event.participants.includes(currentUser)
+    || !response?.endsWith("DECLINED")
+    || !visibleUsers.includes(event.organizer)
+    || event.state === "CANCELLED"
+    || event.state === "EXPIRED"
+    || event.state === "NOT_CONFIRMED"
+    || typeof event.payload.start !== "string"
+    || typeof event.payload.end !== "string"
+  ) {
+    return event;
+  }
+
+  const matchingShares = calendarShares.filter((share) =>
+    share.owner === event.organizer
+    && share.users.includes(currentUser)
+    && (
+      share.calendar === event.kind
+      || share.calendar === event.payload.calendar_id
+    )
+  );
+  const permissions = matchingShares.map(
+    (share) => share.permissions?.[currentUser] ?? share.permission
+  );
+  if (
+    !permissions.includes("freebusy")
+    || permissions.includes("details")
+    || permissions.includes("edit")
+  ) {
+    return event;
+  }
+
+  return {
+    uid: event.uid,
+    sequence: 0,
+    state: "CONFIRMED",
+    organizer: event.organizer,
+    kind: event.kind,
+    participants: [],
+    masked: true,
+    maskedOwner: event.organizer,
+    maskedAvailability: event.payload.availability === "free" ? "available" : "busy",
+    maskedPermission: "freebusy",
+    ...(event.payload.hide_from_freebusy ? { availabilityHidden: true as const } : {}),
+    payload: {
+      start: event.payload.start,
+      end: event.payload.end,
+      ...(event.payload.calendar_id ? { calendar_id: event.payload.calendar_id } : {})
+    }
+  };
+}

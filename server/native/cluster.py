@@ -10,7 +10,7 @@ import urllib.parse
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from server.ray_app.consensus.transport import TransportError
-from server.ray_app.fsm import MAX_SYNC_LIMIT
+from server.ray_app.fsm import MAX_SYNC_LIMIT, MAX_SYNC_WAIT_SECONDS
 from server.ray_app.raft_cluster import NoLeaderError, _run_calendar_query
 
 from .auth import (
@@ -386,6 +386,7 @@ class NativeRaftCluster:
         limit: int = 100,
         user_id: Optional[str] = None,
         include_snapshot: bool = True,
+        wait_timeout: float = 0,
     ) -> Dict[str, Any]:
         """Return synchronization data after the supplied cursor."""
         if (
@@ -397,9 +398,30 @@ class NativeRaftCluster:
             raise ValueError("invalid_sync_limit")
         if not isinstance(since, int) or isinstance(since, bool) or since < 0:
             raise ValueError("invalid_sync_cursor")
+        if (
+            not isinstance(wait_timeout, (int, float))
+            or isinstance(wait_timeout, bool)
+            or wait_timeout < 0
+            or wait_timeout > MAX_SYNC_WAIT_SECONDS
+        ):
+            raise ValueError("invalid_sync_wait")
+        # Leave time for the response to travel before the internal HTTP
+        # request timeout expires.
+        bounded_wait = min(wait_timeout, max(0.0, self.client_timeout - 0.25))
         return self.call_leader(
-            "sync", since, limit, user_id, include_snapshot
+            "sync", since, limit, user_id, include_snapshot, bounded_wait
         )
+
+    def sync_wait(
+        self,
+        since: int = 0,
+        limit: int = 100,
+        user_id: Optional[str] = None,
+        include_snapshot: bool = True,
+        wait_timeout: float = MAX_SYNC_WAIT_SECONDS,
+    ) -> Dict[str, Any]:
+        """Use long polling for an incremental sync request."""
+        return self.sync(since, limit, user_id, include_snapshot, wait_timeout)
 
     def _confirmed_leader_with_statuses(
         self,
@@ -493,10 +515,12 @@ class NativeRaftCluster:
             limit = args[1] if len(args) > 1 else 100
             user_id = args[2] if len(args) > 2 else None
             include_snapshot = args[3] if len(args) > 3 else True
+            wait_timeout = args[4] if len(args) > 4 else 0
             query = {
                 "since": str(since),
                 "limit": str(limit),
                 "include_snapshot": _bool(include_snapshot),
+                "wait_timeout": str(wait_timeout),
             }
             if user_id is not None:
                 query["user_id"] = str(user_id)

@@ -383,6 +383,49 @@ def test_personal_privacy_controls_freebusy_without_hiding_organizer_conflicts()
     )["conflicts"]
 
 
+def test_calendar_editor_can_exclude_accepted_meeting_from_availability():
+    """Verify an accepted meeting does not conflict with its editor's own change."""
+    fsm = CalendarFSM()
+    share = request()
+    share["type"] = "SHARE_CALENDAR"
+    share["uid"] = "alice:calendar:group"
+    share["payload"] = {
+        "calendar": "group",
+        "users": ["bob"],
+        "permission": "edit",
+    }
+    assert fsm.apply(share)["code"] == 200
+    accept_calendar_share(fsm, "alice", "group", "bob")
+
+    meeting = request(
+        msg_id="01J00000000000000000000023",
+        uid="alice:meeting:accepted",
+    )
+    meeting["payload"] = {
+        "kind": "group",
+        "start": "2026-11-21T10:00:00Z",
+        "end": "2026-11-21T11:00:00Z",
+        "participants": ["bob"],
+    }
+    assert fsm.apply(meeting)["code"] == 200
+    reply = request(
+        msg_id="01J00000000000000000000022",
+        sender="bob",
+        uid=meeting["uid"],
+    )
+    reply["type"] = "REPLY"
+    reply["payload"] = {"partstat": "ACCEPTED"}
+    assert fsm.apply(reply)["code"] == 200
+
+    window = ("2026-11-21T10:00:00Z", "2026-11-21T11:00:00Z")
+    assert fsm.availability(["bob"], *window, "bob")["users"] == {"bob": "busy"}
+    assert fsm.availability(
+        ["bob"], *window, "bob", meeting["uid"]
+    )["users"] == {"bob": "available"}
+    with pytest.raises(ValueError, match="invalid_excluded_event"):
+        fsm.availability(["bob"], *window, "carol", meeting["uid"])
+
+
 def test_organizer_can_close_and_reopen_poll_and_counters_sync():
     """Verify that organizer can close and reopen poll and counters sync."""
     fsm = CalendarFSM()
@@ -445,8 +488,8 @@ def test_personal_event_cannot_be_reopened():
     assert fsm.events[event["uid"]]["sequence"] == 1
 
 
-def test_hidden_private_event_with_details_share_is_rendered_normally():
-    """Details/edit viewers see a normal private event card when availability is hidden."""
+def test_hidden_private_event_with_details_share_remains_masked():
+    """A details share does not expose a private event when availability is hidden."""
     fsm = CalendarFSM()
     share = request()
     share["type"] = "SHARE_CALENDAR"
@@ -474,9 +517,184 @@ def test_hidden_private_event_with_details_share_is_rendered_normally():
     assert fsm.apply(event)["code"] == 200
 
     viewer_event = fsm.sync_for("bob")["snapshot"]["events"][event["uid"]]
-    assert viewer_event.get("masked") is not True
-    assert viewer_event["payload"]["title"] == "Privado normal"
+    assert viewer_event["masked"] is True
+    assert viewer_event["is_private"] is True
+    assert "title" not in viewer_event
+    assert "payload" not in viewer_event
     assert "availability_hidden" not in viewer_event
+
+
+def test_hidden_private_event_cannot_be_edited_by_calendar_editor():
+    """A private event with hidden availability remains non-editable when shared."""
+    fsm = CalendarFSM()
+    share = request()
+    share["type"] = "SHARE_CALENDAR"
+    share["uid"] = "alice:calendar:personal"
+    share["payload"] = {
+        "calendar": "personal",
+        "users": ["bob"],
+        "permission": "edit",
+    }
+    assert fsm.apply(share)["code"] == 200
+    accept_calendar_share(fsm, "alice", "personal", "bob")
+
+    event = request(
+        msg_id="01J00000000000000000000055",
+        uid="alice:hidden-private-edit",
+    )
+    event["payload"] = {
+        "kind": "personal",
+        "title": "Privado normal",
+        "start": "2026-12-24T14:00:00Z",
+        "end": "2026-12-24T15:00:00Z",
+        "visibility": "private",
+        "hide_from_freebusy": True,
+    }
+    assert fsm.apply(event)["code"] == 200
+
+    viewer_event = fsm.sync_for("bob")["snapshot"]["events"][event["uid"]]
+    assert viewer_event["masked"] is True
+    assert viewer_event["is_private"] is True
+
+    update = request(
+        msg_id="01J00000000000000000000056",
+        sender="bob",
+        sequence=2,
+        uid=event["uid"],
+    )
+    update["payload"] = {"kind": "personal", "title": "No autorizado"}
+    assert fsm.apply(update)["code"] == 403
+
+
+def test_public_hidden_availability_keeps_details_and_marks_availability_unknown():
+    """Public event details remain visible without revealing availability."""
+    fsm = CalendarFSM()
+    share = request()
+    share["type"] = "SHARE_CALENDAR"
+    share["uid"] = "alice:calendar:personal"
+    share["payload"] = {
+        "calendar": "personal",
+        "users": ["bob"],
+        "permission": "details",
+    }
+    assert fsm.apply(share)["code"] == 200
+    accept_calendar_share(fsm, "alice", "personal", "bob")
+
+    event = request(
+        msg_id="01J00000000000000000000057",
+        uid="alice:hidden-public",
+    )
+    event["payload"] = {
+        "kind": "personal",
+        "title": "Pasear al Perro",
+        "start": "2026-12-24T14:00:00Z",
+        "end": "2026-12-24T15:00:00Z",
+        "visibility": "public",
+        "hide_from_freebusy": True,
+    }
+    assert fsm.apply(event)["code"] == 200
+
+    viewer_event = fsm.sync_for("bob")["snapshot"]["events"][event["uid"]]
+    assert viewer_event["payload"]["title"] == "Pasear al Perro"
+    assert viewer_event["availability_hidden"] is True
+    assert "availability" not in viewer_event["payload"]
+    assert "hide_from_freebusy" not in viewer_event["payload"]
+
+
+@pytest.mark.parametrize("permission", ["details", "edit"])
+@pytest.mark.parametrize(
+    ("event_availability", "expected"),
+    [("free", "available"), ("busy", "busy")],
+)
+def test_shared_public_details_include_event_availability(permission, event_availability, expected):
+    """Public details shares include availability outside the owner-only payload."""
+    fsm = CalendarFSM()
+    share = request()
+    share["type"] = "SHARE_CALENDAR"
+    share["uid"] = "alice:calendar:personal"
+    share["payload"] = {
+        "calendar": "personal",
+        "users": ["bob"],
+        "permission": permission,
+    }
+    assert fsm.apply(share)["code"] == 200
+    accept_calendar_share(fsm, "alice", "personal", "bob")
+
+    event = request(
+        msg_id="01J00000000000000000000058",
+        uid=f"alice:public-{permission}-{event_availability}",
+    )
+    event["payload"] = {
+        "kind": "personal",
+        "title": "Evento público",
+        "start": "2026-12-24T14:00:00Z",
+        "end": "2026-12-24T15:00:00Z",
+        "visibility": "public",
+        "availability": event_availability,
+    }
+    assert fsm.apply(event)["code"] == 200
+
+    viewer_event = fsm.sync_for("bob")["snapshot"]["events"][event["uid"]]
+    assert viewer_event["availability"] == expected
+    assert "availability" not in viewer_event["payload"]
+
+
+def test_accepted_participant_keeps_event_details_with_freebusy_share():
+    """A calendar free-busy share must not mask a participant's own invitation."""
+    fsm = CalendarFSM()
+    event = request(
+        msg_id="01J00000000000000000000180",
+        uid="alice:meeting:accepted",
+    )
+    event["payload"] = {
+        "kind": "group",
+        "title": "¡CAMPEONATO FIFA!!",
+        "description": "Detalles de la reunión",
+        "start": "2026-12-28T06:04:00Z",
+        "end": "2026-12-28T07:04:00Z",
+        "visibility": "private",
+        "confirmation_rule": "ALL",
+        "participants": ["bob"],
+    }
+    assert fsm.apply(event)["code"] == 200
+
+    reply = request(
+        msg_id="01J00000000000000000000181",
+        sender="bob",
+        uid=event["uid"],
+    )
+    reply["type"] = "REPLY"
+    reply["payload"] = {"partstat": "ACCEPTED"}
+    assert fsm.apply(reply)["code"] == 200
+
+    share = request(
+        msg_id="01J00000000000000000000182",
+        uid="alice:calendar:group",
+    )
+    share["type"] = "SHARE_CALENDAR"
+    share["payload"] = {
+        "calendar": "group",
+        "users": ["bob"],
+        "permission": "freebusy",
+    }
+    assert fsm.apply(share)["code"] == 200
+    accept_calendar_share(fsm, "alice", "group", "bob")
+
+    sync = fsm.sync_for("bob")
+    snapshot_event = sync["snapshot"]["events"][event["uid"]]
+    assert snapshot_event.get("masked") is not True
+    assert snapshot_event["participants"] == ["bob"]
+    assert snapshot_event["payload"]["title"] == "¡CAMPEONATO FIFA!!"
+    assert snapshot_event["payload"]["description"] == "Detalles de la reunión"
+    assert sync["snapshot"]["attendance"][event["uid"]]["bob"] == "ACCEPTED"
+
+    incremental_event = next(
+        entry["event"]
+        for entry in sync["entries"]
+        if entry["command"]["uid"] == event["uid"]
+    )
+    assert incremental_event.get("masked") is not True
+    assert incremental_event["payload"]["title"] == "¡CAMPEONATO FIFA!!"
 
 
 def test_calendar_share_controls_private_visibility_and_edit_access():
@@ -898,6 +1116,42 @@ def test_freebusy_share_only_counts_events_in_the_shared_calendar():
     assert fsm.availability(["bob"], None, None, "alice")["users"] == {
         "bob": "busy"
     }
+
+
+def test_cancelled_event_is_omitted_from_freebusy_calendar_views():
+    fsm = CalendarFSM()
+    fsm.calendar_shares["bob"] = {
+        "health": {
+            "users": ["alice"],
+            "pending_users": [],
+            "permission": "freebusy",
+            "permissions": {"alice": "freebusy"},
+        }
+    }
+
+    event = request(sender="bob", uid="bob:health-event")
+    event["payload"] = {
+        "kind": "personal",
+        "calendar_id": "health",
+        "start": "2026-11-21T16:00:00Z",
+        "end": "2026-11-21T17:00:00Z",
+        "availability": "busy",
+    }
+    assert fsm.apply(event)["code"] == 200
+
+    cancel = request(
+        msg_id="01J00000000000000000000211",
+        sequence=2,
+        sender="bob",
+        uid=event["uid"],
+    )
+    cancel["type"] = "CANCEL"
+    assert fsm.apply(cancel)["code"] == 200
+
+    assert fsm.availability(
+        ["bob"], "2026-11-21T16:00:00Z", "2026-11-21T17:00:00Z", "alice"
+    )["users"] == {"bob": "available"}
+    assert event["uid"] not in fsm.sync_for("alice")["snapshot"]["events"]
 
 
 def test_freebusy_custom_calendar_share_exposes_manual_busy_windows():

@@ -74,13 +74,26 @@ export function EventDetailModal(props: Props) {
   const isParticipant = event.participants.includes(props.currentUser);
   const response = props.attendance[props.currentUser];
   const visibility = event.payload.visibility ?? (event.payload.privacy === "public" ? "public" : "private");
-  const availability = event.payload.availability === "free" ? "free" : "busy";
+  const availability = event.availability === "available" || event.maskedAvailability === "available"
+    ? "free"
+    : event.availability === "busy" || event.maskedAvailability === "busy"
+      ? "busy"
+      : event.payload.availability;
+  const availabilityHidden = event.availability_hidden === true
+    || event.availabilityHidden === true
+    || event.payload.hide_from_freebusy === true;
   const customCalendar = event.payload.calendar_id
     ? props.customCalendars.find((calendar) => calendar.id === event.payload.calendar_id)
     : undefined;
   const calendarName = customCalendar?.name
     ?? (event.kind === "personal" ? "Mi calendario personal" : "Reuniones de grupo");
-  const availabilityLabel = availability === "free" ? "Disponible" : "Ocupado";
+  const availabilityLabel = availabilityHidden
+    ? "Disponibilidad no definida"
+    : availability === "free"
+      ? "Disponible"
+      : availability === "busy"
+        ? "Ocupado"
+        : "Disponibilidad no disponible";
   const canReply = event.kind === "group"
     && isParticipant
     && event.state !== "CANCELLED"
@@ -102,8 +115,17 @@ export function EventDetailModal(props: Props) {
     if (event.kind === "personal") {
       if (event.state === "CANCELLED") return "CANCELADA";
       if (event.state === "EXPIRED") return "EXPIRADA";
+      const start = event.payload.start ? new Date(event.payload.start.replace(" ", "T")) : null;
       const end = event.payload.end ? new Date(event.payload.end.replace(" ", "T")) : null;
-      if (end && !Number.isNaN(end.getTime()) && end.getTime() <= Date.now()) return "REALIZADO";
+      const now = Date.now();
+      if (
+        start && end
+        && !Number.isNaN(start.getTime())
+        && !Number.isNaN(end.getTime())
+        && start.getTime() <= now
+        && end.getTime() > now
+      ) return "EN CURSO";
+      if (end && !Number.isNaN(end.getTime()) && end.getTime() <= now) return "REALIZADO";
       return "PENDIENTE";
     }
     if (event.state === "PROPOSED") return "PENDIENTE";

@@ -68,6 +68,7 @@ class FakeNativeCluster:
         self.accounts = {"alice": {"password_salt": "s", "password_hash": "h"}}
         self.device_keys = {}
         self.sync_data = {"entries": [{"index": 1}], "next": 1, "as_of": 4}
+        self.sync_queries = []
         self.servers = []
         self.threads = []
         self.urls = {}
@@ -195,6 +196,10 @@ class FakeNativeCluster:
                     self._send_json(200, keys)
                     return
                 if parsed.path == "/sync":
+                    with cluster.lock:
+                        cluster.sync_queries.append(
+                            urllib.parse.parse_qs(parsed.query)
+                        )
                     self._send_json(200, copy.deepcopy(cluster.sync_data))
                     return
                 self._send_json(404, {"detail": "not found"})
@@ -501,6 +506,29 @@ def test_native_cluster_client_timeout_is_configurable_and_separate(
             NativeRaftCluster({"n0": fake.urls["n0"]})
     finally:
         fake.close()
+
+
+def test_native_cluster_passes_wait_timeout_to_leader(fake_cluster):
+    """Verify incremental long-poll duration reaches the leader endpoint."""
+    fake_cluster.set_nodes(n0=leader_status(term=1, confirmed=True))
+    cluster = NativeRaftCluster(
+        {"n0": fake_cluster.urls["n0"]},
+        internal_token=TOKEN,
+        client_timeout=1.0,
+    )
+    try:
+        page = cluster.sync(
+            since=0,
+            limit=100,
+            user_id="bob",
+            include_snapshot=False,
+            wait_timeout=0.5,
+        )
+    finally:
+        cluster.close()
+
+    assert page == fake_cluster.sync_data
+    assert fake_cluster.sync_queries[-1]["wait_timeout"] == ["0.5"]
 
 
 def test_native_cluster_sends_configured_internal_token(fake_cluster):

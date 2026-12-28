@@ -47,6 +47,32 @@ class FakeReplica:
         self.closed = True
 
 
+class WaitableReplica:
+    """Minimal replica that advances its applied index on a proposal."""
+
+    def __init__(self):
+        self.last_applied = 0
+        self.status_checked = threading.Event()
+
+    def status(self):
+        self.status_checked.set()
+        return {"last_applied": self.last_applied}
+
+    def sync(self, since, limit, user_id, include_snapshot):
+        return {
+            "entries": [],
+            "next": self.last_applied,
+            "as_of": self.last_applied,
+        }
+
+    def propose(self, command):
+        self.last_applied += 1
+        return {"code": 200, "command": command}
+
+    def close(self):
+        pass
+
+
 def free_port():
     """Return a currently available localhost TCP port."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
@@ -265,6 +291,37 @@ def test_runtime_runs_ticks_on_a_background_thread():
 
     assert replica.closed is True
     assert replica.ticks >= 1
+
+
+def test_incremental_sync_wait_wakes_when_replica_applies_entry():
+    """Verify Raft index notifications release waiting sync requests."""
+    replica = WaitableReplica()
+    runtime = ReplicaRuntime(replica, replica_id="n0", tick_interval=60.0)
+    replica.status_checked.clear()
+    responses = []
+    request_started = threading.Event()
+
+    def wait_for_sync():
+        request_started.set()
+        responses.append(
+            runtime.sync(
+                since=0,
+                user_id="bob",
+                include_snapshot=False,
+                wait_timeout=1.0,
+            )
+        )
+
+    thread = threading.Thread(target=wait_for_sync)
+    thread.start()
+    assert request_started.wait(timeout=1)
+    assert replica.status_checked.wait(timeout=1)
+    runtime.propose({"type": "SHARE_CALENDAR"})
+    thread.join(timeout=1.0)
+    runtime.close()
+
+    assert not thread.is_alive()
+    assert responses[0]["as_of"] == 1
 
 
 def test_message_endpoint_round_trips_a_raft_rpc(tmp_path):

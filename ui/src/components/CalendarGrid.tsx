@@ -254,7 +254,15 @@ function stateLabel(event: GroupEvent, now = new Date()) {
   if (event.kind === "personal") {
     if (event.state === "CANCELLED") return "CANCELADA";
     if (event.state === "EXPIRED") return "EXPIRADA";
+    const start = event.payload.start ? new Date(event.payload.start.replace(" ", "T")) : null;
     const end = event.payload.end ? new Date(event.payload.end.replace(" ", "T")) : null;
+    if (
+      start && end
+      && !Number.isNaN(start.getTime())
+      && !Number.isNaN(end.getTime())
+      && start.getTime() <= now.getTime()
+      && end.getTime() > now.getTime()
+    ) return "EN CURSO";
     if (end && !Number.isNaN(end.getTime()) && end.getTime() <= now.getTime()) return "REALIZADO";
     return "PENDIENTE";
   }
@@ -263,6 +271,13 @@ function stateLabel(event: GroupEvent, now = new Date()) {
   if (event.state === "NOT_CONFIRMED") return "NO CONFIRMADA";
   if (event.state === "EXPIRED") return "EXPIRADA";
   return "CANCELADA";
+}
+
+function isEventInactive(event: GroupEvent, now: Date) {
+  if (event.state === "CANCELLED" || event.state === "EXPIRED") return true;
+  if (event.kind !== "personal" || !event.payload.end) return false;
+  const end = new Date(event.payload.end.replace(" ", "T"));
+  return !Number.isNaN(end.getTime()) && end.getTime() <= now.getTime();
 }
 
 export function CalendarGrid(props: Props) {
@@ -294,7 +309,7 @@ export function CalendarGrid(props: Props) {
       props.groupVisible,
       props.currentUser
     )
-    && (props.showCancelled || event.state !== "CANCELLED")
+    && (props.showCancelled || !isEventInactive(event, now))
   );
   const days = (props.view === "Día" ? [0] : [0, 1, 2, 3, 4, 5, 6]).map((i) => {
     const date = new Date(props.date);
@@ -461,7 +476,7 @@ export function CalendarGrid(props: Props) {
               <button
                 key={event.uid}
                 onClick={() => props.onSelect(event)}
-                className={`agenda-item state-${event.state.toLowerCase()}${isPendingInvitation ? " pending-invitation" : ""}${visuals.sharedColor ? " shared-calendar-event" : ""}${visuals.layer ? " layer-calendar-event" : ""}`}
+                className={`agenda-item state-${event.state.toLowerCase()}${isEventInactive(event, now) ? " inactive-event" : ""}${isPendingInvitation ? " pending-invitation" : ""}${visuals.sharedColor ? " shared-calendar-event" : ""}${visuals.layer ? " layer-calendar-event" : ""}`}
                 style={visuals.style}
               >
                 <time>{formatAgendaStart(event.payload.start)}</time>
@@ -469,9 +484,7 @@ export function CalendarGrid(props: Props) {
                   <EventIndicators event={event} layer={visuals.layer} />
                   <strong>{event.payload.title ?? "Evento"}</strong>
                   <small>
-                    {event.availability_hidden
-                      ? "Disponibilidad no definida"
-                      : props.pendingInvitationUids.has(event.uid) ? "PENDIENTE" : stateLabel(event, now)}
+                    {props.pendingInvitationUids.has(event.uid) ? "PENDIENTE" : stateLabel(event, now)}
                   </small>
                 </div>
               </button>
@@ -569,6 +582,7 @@ export function CalendarGrid(props: Props) {
             {visibleEvents.filter((event) => eventLocalDateKey(event.payload.start) === localDateKey(day)).map((event) => {
               const isPendingInvitation = props.pendingInvitationUids.has(event.uid);
               const isAcceptedInvitation = props.acceptedInvitationUids.has(event.uid);
+              const isInactive = isEventInactive(event, now);
               const visuals = eventVisuals(
                 event,
                 props.customCalendars,
@@ -582,7 +596,7 @@ export function CalendarGrid(props: Props) {
                 return (
                   <div
                     key={event.uid}
-                    className={`month-event masked-event state-${event.state.toLowerCase()}${visuals.sharedColor ? " shared-calendar-event" : ""}`}
+                    className={`month-event masked-event state-${event.state.toLowerCase()}${isInactive ? " inactive-event" : ""}${visuals.sharedColor ? " shared-calendar-event" : ""}`}
                     style={visuals.style}
                     onClick={(event) => event.stopPropagation()}
                   >
@@ -597,13 +611,13 @@ export function CalendarGrid(props: Props) {
                     clickEvent.stopPropagation();
                     props.onSelect(event);
                   }}
-                  className={`month-event state-${event.state.toLowerCase()}${isPendingInvitation ? " pending-invitation" : ""}${visuals.sharedColor ? " shared-calendar-event" : ""}${visuals.layer ? " layer-calendar-event" : ""}`}
+                  className={`month-event state-${event.state.toLowerCase()}${isInactive ? " inactive-event" : ""}${isPendingInvitation ? " pending-invitation" : ""}${visuals.sharedColor ? " shared-calendar-event" : ""}${visuals.layer ? " layer-calendar-event" : ""}`}
                   style={visuals.style}
                   title={isPendingInvitation ? "Pendiente de respuesta" : undefined}
                 >
                   <EventIndicators event={event} layer={visuals.layer} />
                   {event.payload.title}
-                  {event.availability_hidden ? " · Disponibilidad no definida" : ""}
+                  {isInactive && <small className="month-event-state">{stateLabel(event, now)}</small>}
                 </button>
               );
             })}
@@ -634,6 +648,7 @@ export function CalendarGrid(props: Props) {
       {visibleEvents.map((event, i) => {
         const isPendingInvitation = props.pendingInvitationUids.has(event.uid);
         const isAcceptedInvitation = props.acceptedInvitationUids.has(event.uid);
+        const isInactive = isEventInactive(event, now);
         const visuals = eventVisuals(
           event,
           props.customCalendars,
@@ -659,7 +674,7 @@ export function CalendarGrid(props: Props) {
           return (
             <div
               key={event.uid}
-              className={`calendar-event masked-event state-${event.state.toLowerCase()} personal-event${visuals.sharedColor ? " shared-calendar-event" : ""}`}
+              className={`calendar-event masked-event state-${event.state.toLowerCase()} personal-event${isInactive ? " inactive-event" : ""}${visuals.sharedColor ? " shared-calendar-event" : ""}`}
               style={{
                 ...visuals.style,
                 left: props.view === "Día"
@@ -681,7 +696,7 @@ export function CalendarGrid(props: Props) {
           <button
             key={event.uid}
             onClick={() => props.onSelect(event)}
-            className={`calendar-event state-${event.state.toLowerCase()} ${event.kind === "personal" ? "personal-event" : ""}${conflict ? " has-conflict" : ""}${isPendingInvitation ? " pending-invitation" : ""}${visuals.sharedColor ? " shared-calendar-event" : ""}${visuals.layer ? " layer-calendar-event" : ""}`}
+            className={`calendar-event state-${event.state.toLowerCase()} ${event.kind === "personal" ? "personal-event" : ""}${isInactive ? " inactive-event" : ""}${conflict ? " has-conflict" : ""}${isPendingInvitation ? " pending-invitation" : ""}${visuals.sharedColor ? " shared-calendar-event" : ""}${visuals.layer ? " layer-calendar-event" : ""}`}
             style={{
               ...visuals.style,
               left: props.view === "Día"
@@ -697,9 +712,7 @@ export function CalendarGrid(props: Props) {
           >
             <EventIndicators event={event} layer={visuals.layer} />
             <strong>{event.payload.title ?? "Evento"}</strong>
-            {event.availability_hidden || event.availabilityHidden
-              ? <span>Disponibilidad no definida</span>
-              : <span>{start ? formatTime(start) : "09:00"} · {isPendingInvitation ? "PENDIENTE" : stateLabel(event, now)}</span>}
+            <span>{start ? formatTime(start) : "09:00"} · {isPendingInvitation ? "PENDIENTE" : stateLabel(event, now)}</span>
           </button>
         );
       })}

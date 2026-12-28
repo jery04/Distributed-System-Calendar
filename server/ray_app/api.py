@@ -15,6 +15,7 @@ _QUERY_TIMEOUT_ERRORS = (TimeoutError,)
 
 from .coordinator import Coordinator
 from .fsm import (
+    MAX_SYNC_WAIT_SECONDS,
     event_calendar_shares,
     event_view_for_user,
     freebusy_event_view_for_user,
@@ -725,7 +726,28 @@ if app is not None:
         cluster = get_cluster()
         try:
             if cluster is not None:
+                wait_for_sync = getattr(cluster, "sync_wait", None)
+                if not include_snapshot and callable(wait_for_sync):
+                    return wait_for_sync(
+                        since,
+                        limit,
+                        user_id,
+                        include_snapshot,
+                        MAX_SYNC_WAIT_SECONDS,
+                    )
                 return cluster.sync(since, limit, user_id, include_snapshot)
+            coordinator = get_coordinator()
+            wait_for_sync = getattr(coordinator, "sync_wait", None)
+            if not include_snapshot and callable(wait_for_sync):
+                return resolve(
+                    wait_for_sync(
+                        since,
+                        limit,
+                        user_id,
+                        include_snapshot,
+                        MAX_SYNC_WAIT_SECONDS,
+                    )
+                )
             return resolve(
                 call_coordinator("sync", since, limit, user_id, include_snapshot)
             )

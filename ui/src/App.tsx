@@ -11,7 +11,7 @@ import { ulid } from "./lib/canonical";
 import { devicePublicKeyFor, ensureDeviceKeys, keyIdFor, signEnvelope } from "./lib/crypto";
 import { getCursor, getOutbox, advanceCursor, enqueue, updateOutbox } from "./lib/outbox";
 import { applyCommand, availability, getStatus, registerDeviceKey, searchUsers, sync as syncServer, validateSession, validateUser, ApiError } from "./lib/api";
-import { isEventCalendarVisible, isEventVisibleToUser } from "./lib/calendars";
+import { isEventCalendarVisible, isEventVisibleToUser, maskDeclinedSharedEvent } from "./lib/calendars";
 import { clearUserLocalData } from "./lib/userStorage";
 import { getSharedCalendarColors } from "./lib/sharedCalendarColors";
 import { loadCustomCalendars, saveCustomCalendars } from "./lib/customCalendars";
@@ -247,9 +247,17 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
   );
   const personalEvents = useMemo(() => events.filter((event) => event.kind === "personal"), [events]);
   const accessibleEvents = useMemo(
-    () => events.filter((event) =>
-      isEventVisibleToUser(event, user, selectedFriendUsers, calendarShares, attendance)
-    ),
+    () => events
+      .map((event) => maskDeclinedSharedEvent(
+        event,
+        user,
+        selectedFriendUsers,
+        calendarShares,
+        attendance
+      ))
+      .filter((event) =>
+        isEventVisibleToUser(event, user, selectedFriendUsers, calendarShares, attendance)
+      ),
     [events, user, selectedFriendUsers, calendarShares, attendance]
   );
   const visibleEvents = useMemo(
@@ -285,7 +293,9 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
     [accessibleEvents, attendance, user]
   );
   const currentDetailEvent = detailEvent
-    ? events.find((event) => event.uid === detailEvent.uid) ?? detailEvent
+    ? accessibleEvents.find((event) => event.uid === detailEvent.uid)
+      ?? events.find((event) => event.uid === detailEvent.uid)
+      ?? detailEvent
     : null;
   const shareUsers = useMemo(
     () => Array.from(new Set([
@@ -468,14 +478,14 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
     await queueEnvelope(envelope);
   };
 
-  const addCustomCalendar = (calendar: { name: string; color: string; visibility: "private" | "public" }) => {
+  const addCustomCalendar = (calendar: { name: string; color: string }) => {
     setCustomCalendars((current) => [
       ...current,
       {
         id: ulid(),
         name: calendar.name,
         color: calendar.color,
-        visibility: calendar.visibility,
+        visibility: "private",
         visible: true
       }
     ]);
@@ -920,13 +930,13 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
 
   const canEditDetailEvent = Boolean(currentDetailEvent && (
     currentDetailEvent.organizer === user
-    || calendarShares.some((share) =>
+    || (currentDetailEvent.maskedPrivate !== true && calendarShares.some((share) =>
       share.owner === currentDetailEvent.organizer
       && (share.calendar === currentDetailEvent.kind
         || share.calendar === currentDetailEvent.payload.calendar_id)
       && (share.permissions?.[user] ?? share.permission) === "edit"
       && share.users.includes(user)
-    )
+    ))
   ));
 
   const moveDate = (direction: -1 | 1) => {

@@ -105,6 +105,7 @@ export interface GroupEvent {
   organizer: string;
   kind: "personal" | "group";
   participants: string[];
+  availability?: "busy" | "available";
   masked?: boolean;
   maskedOwner?: string;
   maskedAvailability?: "busy" | "available";

@@ -1021,3 +1021,33 @@ button { cursor: pointer; }
 .calendar-event.layer-calendar-event:not(.pending-invitation):not(.state-proposed),
 .month-event.layer-calendar-event:not(.pending-invitation):not(.state-proposed),
 .agenda-item.layer-calendar-event:not(.pending-invitation) { border-left: 4px solid var(--event-layer-color); }
+
+.calendar-event.inactive-event,
+.month-event.inactive-event {
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.month-event.inactive-event {
+  display: flex;
+  height: auto;
+  min-height: 26px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  line-height: 1.2;
+  white-space: normal;
+}
+.month-event-state { font-size: 8px; }
+.agenda-item.inactive-event {
+  color: var(--muted);
+  opacity: .58;
+  text-decoration: line-through;
+}
+.calendar-event.shared-calendar-event.inactive-event:not(.pending-invitation),
+.month-event.shared-calendar-event.inactive-event:not(.pending-invitation),
+.agenda-item.shared-calendar-event.inactive-event:not(.pending-invitation) {
+  background-color: transparent;
+  color: var(--muted);
+}

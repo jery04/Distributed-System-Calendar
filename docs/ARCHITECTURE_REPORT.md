@@ -199,7 +199,9 @@ configuración del harness; el host físico sigue siendo uno.
 6. **Sincronización incremental:** `/v1/sync` devuelve entradas aplicadas
    posteriores al cursor y, opcionalmente, un snapshot; el cliente offline
    guarda un `sync_state` y reconcilia eventos remotos. La UI mantiene una
-   cola local de comandos y reintenta los fallos transitorios.
+   cola local de comandos y reintenta los fallos transitorios. Las consultas
+   incrementales esperan hasta 2 s por una entrada aplicada y se despiertan
+   al avanzar el índice Raft; si no hay cambios, responden al vencer el plazo.
 7. **Snapshots y recuperación:** al superar el umbral de entradas aplicadas se
    toma un snapshot y se compacta el prefijo del log. Una réplica que se
    reinicia restaura snapshot + meta + log desde SQLite; si está vacía o

@@ -74,9 +74,7 @@ export function EventModal(props: Props) {
     if (!props.open || !start || !end || new Date(start) >= new Date(end)) return;
     let active = true;
     const users = tab === "group" ? Array.from(new Set([props.user, ...participants])) : [props.user];
-    const excludeUid = props.editingEvent?.organizer === props.user
-      ? props.editingEvent.uid
-      : undefined;
+    const excludeUid = props.editingEvent?.uid;
     props.checkAvailability(users, new Date(start).toISOString(), new Date(end).toISOString(), excludeUid)
       .then((result) => {
         if (active) {

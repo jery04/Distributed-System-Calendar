@@ -58,7 +58,7 @@ interface Props {
   searchUsers: (query: string) => Promise<string[]>;
   onSaveCalendarShare: (calendar: SharedCalendarId, users: string[], permissions: Record<string, CalendarSharePermission>) => void;
   customCalendars: CustomCalendar[];
-  onAddCustomCalendar: (calendar: { name: string; color: string; visibility: "private" | "public" }) => void;
+  onAddCustomCalendar: (calendar: { name: string; color: string }) => void;
   onToggleCustomCalendar: (id: string) => void;
   onDeleteCustomCalendar: (id: string) => void;
 }
