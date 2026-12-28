@@ -33,8 +33,18 @@ INTERNAL_TOKEN_FILE=secrets/internal-token
   command. Replacing a host moves a replica ID, it does not add a sixth node.
 - Quorum is 3 of 5. Check `sdcalctl status` before stopping anything, and never
   stop or partition more than two healthy replicas at once unless the cluster is
-  already degraded. `down --host` stops **all** replicas placed on that host;
-  a placement with two replicas on one host loses both at once.
+  already degraded. For `profile: lan`/`wan`, `sdcalctl validate` enforces
+  **one replica per logical host** (`n0..n4`) and **three APIs on three
+  distinct logical hosts**; a violation raises `CtlError` before startup. The
+  old `2-2-1` co-located placement remains only as T17 history and is rejected
+  by the harness and by `validate`. `profile: local` keeps co-location for
+  development. Under strict placement `down --host` stops exactly one replica,
+  and losing two hosts still leaves a 3/5 quorum (see `two-host-loss` in the
+  failure model and [`docs/ARCHITECTURE_REPORT.md`](../docs/ARCHITECTURE_REPORT.md)).
+- Reads require a leader with recently confirmed quorum. The cluster facade
+  rejects a read with `NoLeaderError("raft: leader has no confirmed quorum")`
+  and the API returns `503` instead of serving a stale leader snapshot. A read
+  `503` is not data loss: check `status`, restore quorum and retry.
 - APIs are stateless and hold no calendar data; restarting them does not affect
   consensus, but clients must be pointed at a live API entry. The reference UI
   fails over across its `/api/1..3` proxy bases, so losing two APIs still
@@ -94,9 +104,12 @@ n3 reachable=yes role=follower term=1 applied_index=0 commit_index=0
 n4 reachable=yes role=follower term=1 applied_index=0 commit_index=0
 ```
 
-`validate` prints a placement warning when one host label holds more than two
-replicas; `profile=local` was used for the localhost fixture. Distribute the
-secret and TLS files named by `cluster.yaml` to every host before `up`, and
+For `profile: lan`/`wan`, `validate` rejects placement that is not one replica
+per logical host with three APIs on three distinct logical hosts (`CtlError`);
+it still prints non-fatal warnings when `profile: local` holds more than two
+replicas on one host. `profile=local` was used for the historical T19 localhost
+fixture; production LAN/WAN uses the strict placement. Distribute the secret
+and TLS files named by `cluster.yaml` to every host before `up`, and
 restrict key permissions (private keys are written with mode `0600`). Runtime
 hosts need `ca.crt`, each replica/API leaf certificate and its leaf private
 key; the CA private key generated beside `ca.crt` is only for issuing
@@ -122,6 +135,58 @@ The response was `{"code":200,"deduplicated":false,"applied_index":1,...}`.
 `type`, `uid`, `sender_id`, `key_id`, `sequence`, `seen_sequence`,
 `client_sent_at`, `payload`) and `$API` is an `https://127.0.0.1:<port>` entry
 from `api-1`..`api-3` with the new CA in `$CA`.
+
+## Strict placement, quorum-confirmed reads and `two-host-loss` evidence
+
+The policy and validation now enforce:
+
+- `profile: lan` and `profile: wan`: one replica per logical node (`1-1-1-1-1`)
+  and the three stateless APIs on three distinct logical nodes. `2-2-1` is no
+  longer a valid LAN/WAN placement; T17's `2-2-1` rows below are historical.
+- `profile: local`: co-located development placement remains allowed.
+- Reads: `NativeRaftCluster.call_leader()` first requires a two-sweep stable
+  leader with `quorum_available` and `quorum_confirmed`; otherwise it raises
+  `NoLeaderError("raft: leader has no confirmed quorum")`, which the API maps
+  to HTTP `503`.
+
+Local harness evidence for the simultaneous loss of two logical hosts
+(including the leader) was recorded on 2026-12-28 UTC with the
+five-network-namespace harness under `unshare -Urnm` (`tc netem` emulated
+LAN/WAN profiles, `iptables` link down, one replica process per namespace);
+it is **not** a physical LAN/WAN or multi-machine test:
+
+| Scenario / profile | Distribution | Lost logical hosts / replicas | Leader change | Writes before/during | `one-leader-per-term` | Scenario duration | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `two-host-loss` LAN | `1-1-1-1-1` | `host-d`/`n3` (leader) + `host-a`/`n0` | `n3` t1 -> `n4` t2 | `1` / `2` (`applied_index` 1/2) | 9 sweeps, 0 violations | 9.108 s | passed |
+| `two-host-loss` WAN | `1-1-1-1-1` | `host-b`/`n1` (leader) + `host-a`/`n0` | `n1` t1 -> `n3` t2 | `1` / `2` (`applied_index` 1/2) | 21 sweeps, 0 violations | 17.984 s | passed |
+
+Sanitized results are versioned in
+[`docs/evidence/two-host-loss-lan.json`](../docs/evidence/two-host-loss-lan.json)
+(total 11.52 s) and
+[`docs/evidence/two-host-loss-wan.json`](../docs/evidence/two-host-loss-wan.json)
+(total 23.397 s); they contain no tokens, secrets, keys or certificates.
+Reproduction:
+
+```bash
+python3 -B deploy/validate_multihost.py \
+  --distribution 1-1-1-1-1 --profile lan --scenarios two-host-loss \
+  --windows 1 --window-seconds 1 \
+  --workdir /tmp/sdcal-two-host-loss-lan \
+  --output /tmp/sdcal-two-host-loss-lan/results.json
+
+python3 -B deploy/validate_multihost.py \
+  --distribution 1-1-1-1-1 --profile wan --scenarios two-host-loss \
+  --windows 1 --window-seconds 1 \
+  --workdir /tmp/sdcal-two-host-loss-wan \
+  --output /tmp/sdcal-two-host-loss-wan/results.json
+```
+
+Limit: the five logical nodes and three API labels run on one Linux physical
+host, and the `lan`/`wan` conditions are emulated with `tc netem`, not a
+physical LAN/WAN. This proves tolerance of two logical-node failures under
+those profiles, not failure of the physical host or behavior of a separate
+physical network; the full analysis and 10-field experimental record are in
+the [`docs/ARCHITECTURE_REPORT.md`](../docs/ARCHITECTURE_REPORT.md) section 5.
 
 ## Add or replace a host
 
@@ -461,11 +526,16 @@ network loss from a dead process.
 The table below is the operational failure model from the official T17 matrix:
 four full-duration runs on Linux network namespaces with `tc netem` and
 `iptables`: `2-2-1` LAN (`343.9 s`), `2-2-1` WAN (`715.9 s`),
-`1-1-1-1-1` LAN (`350.7 s`) and `1-1-1-1-1` WAN (`717.5 s`). Every scenario
-below passed in every cell unless noted; `high-latency` is WAN-only and was
-skipped in LAN with `high-latency requires profile wan`. The continuous
-one-leader-per-term monitor recorded **1232 / 0**, **1821 / 0**, **1258 / 0**
-and **1805 / 0** sweeps / violations respectively across the four cells.
+`1-1-1-1-1` LAN (`350.7 s`) and `1-1-1-1-1` WAN (`717.5 s`). **The `2-2-1`
+cells are historical records**: strict placement for `lan`/`wan` now accepts
+only `1-1-1-1-1` (one replica per logical host and APIs on three distinct
+hosts). Every scenario below passed in every cell unless noted; `high-latency`
+is WAN-only and was skipped in LAN with
+`high-latency requires profile wan`. The continuous one-leader-per-term
+monitor recorded **1232 / 0**, **1821 / 0**, **1258 / 0** and **1805 / 0**
+sweeps / violations respectively across the four T17 cells. The newer
+`two-host-loss` scenario was added and run outside that T17 matrix (see the
+dedicated section above and the rows below).
 
 | Scenario (T17 name) | What survives / continues | What stops or degrades | T17 evidence |
 | --- | --- | --- | --- |
@@ -479,7 +549,8 @@ and **1805 / 0** sweeps / violations respectively across the four cells.
 | Empty-data replacement (`empty-data-replacement`) | Replacement with the same replica ID and empty data dir catches up via log replication or `InstallSnapshot`, restoring a full healthy replica. | Old local data is gone; replacement is temporarily behind until transfer finishes. | Passed all cells (`1.7 s`, `6.0 s`, `1.8 s`, `8.8 s`); catch-up used `InstallSnapshot` where needed. |
 | Duplicate writes / retries (`no-duplicate-writes`) | `msg_id` deduplication returns the original result; retries after recovery do not create duplicate events. | Nothing is lost or duplicated; duplicate attempt is reported as deduplicated. | Passed all cells (`2.0 s`, `5.2 s`, `2.0 s`, `5.3 s`). |
 | At most one leader per term (`one-leader-per-term`) | Continuous status sweeps across all replicas observe at most one leader in any term under all faults above. | No violation observed; transient non-term leader-view resets are not term changes. | `1232 / 0`, `1821 / 0`, `1258 / 0`, `1805 / 0` sweeps / violations. |
-| Loss of quorum (3+ replicas down) | Surviving committed data remains on the disks; service resumes when enough replicas return. | No new writes can commit, `/ready` is not ready, proposals fail/retry until quorum returns. | **Not exercised by the T17 matrix** (host-loss removed at most two replicas, leaving 3/5 quorum); documented from Raft/API behavior, not re-run in T19. |
+| Loss of quorum (3+ replicas down) | Surviving committed data remains on the disks; service resumes when enough replicas return. | No new writes can commit, `/ready` is not ready, reads return `503` (quorum not confirmed), proposals fail/retry until quorum returns. | **Not exercised by the T17 matrix** (host-loss removed at most two replicas, leaving 3/5 quorum); documented from Raft/API behavior, not re-run in T19; read rejection is covered by `server/tests/test_native_cluster.py`. |
+| Two logical hosts lost including leader (`two-host-loss`, new) | `1-1-1-1-1`: three replicas remain (quorum 3/5); a new leader is elected in term +1; a write proposed during the outage commits; after both nodes recover, state and `/sync` contain each `msg_id` exactly once and no term has two leaders. | The two lost logical hosts and their local disks are unavailable until they return; brief pause for election; WAN takes longer than LAN. | LAN (`1-1-1-1-1`): lost `host-d`/`n3` (leader t1) + `host-a`/`n0`; new leader `n4` t2; writes before/during 1/2; `one-leader-per-term` 9 sweeps / 0 violations; 9.108 s. WAN (`1-1-1-1-1`): lost `host-b`/`n1` (leader t1) + `host-a`/`n0`; new leader `n3` t2; 21 sweeps / 0 violations; 17.984 s. Both `passed`; sanitized evidence in `docs/evidence/two-host-loss-{lan,wan}.json`. **Limit:** logical nodes on one physical host. |
 
 Physical-host failure and process failure share the same rule: any loss of at
 most two replicas preserves quorum; loss of a host holding more replicas can
@@ -502,6 +573,11 @@ and are not claimed as validated by T19:
 | `sdcalctl probe`, `sdcalctl load-balancer`, `sdcalctl render` | **Not required for T19 and not executed in T19.** Existing unit tests cover generation/probe helpers; no live output was collected here. |
 | Full-cluster restore of one backup into all five replicas | **Not executed (high-risk/destructive).** Only single-replica restore with quorum intact was executed; full restore can lose commits after the backup and needs a separate rehearsal. |
 | Standalone API-leaf `GET`/reissue CLI, `POST /metrics/reset` | **Not executed in T19.** CA rotation regenerated API leaves; metrics reset is covered by unit/T17 harness use but no standalone curl was run here. |
+
+Note: a later local session (2026-12-27) did execute `deploy/validate_multihost.py`
+with `unshare -Urnm`, `tc netem` and `iptables` for the new `two-host-loss`
+scenario on distribution `1-1-1-1-1` in LAN and WAN; see
+[strict placement and `two-host-loss` evidence](#strict-placement-quorum-confirmed-reads-and-two-host-loss-evidence).
 
 ## Verification record
 

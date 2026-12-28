@@ -184,6 +184,10 @@ and therefore deletes the deployment volumes.
 
 - [`deploy/manual-deployment.md`](deploy/manual-deployment.md): deployment,
   failure model, environment variables, timeouts, tests and chaos scripts.
+- [`docs/ARCHITECTURE_REPORT.md`](docs/ARCHITECTURE_REPORT.md): architecture
+  report without Ray, component sheets, end-to-end operation and the
+  reproducible `two-host-loss` experiment (LAN/WAN evidence in
+  `docs/evidence/`).
 - `RAY_REMOVAL_HANDOFF.md` (local planning note, ignored by Git): section 19
   documents the final native runtime after the Ray removal.
 - [`docs/MIGRATION_LOG.md`](docs/MIGRATION_LOG.md): task-by-task migration log

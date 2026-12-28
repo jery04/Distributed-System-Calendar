@@ -59,10 +59,11 @@ DEFAULT_WINDOWS = 5
 DEFAULT_WINDOW_SECONDS = 5.0
 DEFAULT_LEADER_TIMEOUT = 35.0
 DEFAULT_WRITE_TIMEOUT = 15.0
-MULTIHOST_DISTRIBUTIONS = ("2-2-1", "1-1-1-1-1")
+MULTIHOST_DISTRIBUTIONS = ("1-1-1-1-1",)
 
 ALL_SCENARIOS = (
     "host-loss",
+    "two-host-loss",
     "minority-partition",
     "isolated-leader",
     "packet-loss",
@@ -79,6 +80,11 @@ SCENARIO_DESCRIPTIONS = {
         "Lose the host holding the current leader: kill its replicas and "
         "bring its link down; remaining quorum elects, writes, then the "
         "host recovers from disk and catches up."
+    ),
+    "two-host-loss": (
+        "Lose the host holding the current leader and a second distinct "
+        "host at the same time: three replicas remain, elect a leader, "
+        "commit writes, then both hosts recover and catch up."
     ),
     "minority-partition": (
         "Isolate a non-leader host with iptables DROP (connection timeouts, "
@@ -120,6 +126,7 @@ SCENARIO_DESCRIPTIONS = {
 
 SCENARIO_PROFILES = {
     "host-loss": ("lan", "wan"),
+    "two-host-loss": ("lan", "wan"),
     "minority-partition": ("lan", "wan"),
     "isolated-leader": ("lan", "wan"),
     "packet-loss": ("lan", "wan"),
@@ -163,19 +170,7 @@ class Topology:
 
 
 def build_topology(name: str) -> Topology:
-    """Build one of the two accepted distributions for five hosts/replicas."""
-    if name == "2-2-1":
-        return Topology(
-            name=name,
-            hosts=("host-a", "host-b", "host-c"),
-            placements={
-                "n0": "host-a",
-                "n1": "host-a",
-                "n2": "host-b",
-                "n3": "host-b",
-                "n4": "host-c",
-            },
-        )
+    """Build the strict one-replica-per-node distribution."""
     if name == "1-1-1-1-1":
         return Topology(
             name=name,
@@ -439,6 +434,11 @@ def _scenario_placeholder_commands(
     host = topology.hosts[0]
     if scenario == "host-loss":
         return [link_state_command(host, up=False)]
+    if scenario == "two-host-loss":
+        return [
+            link_state_command(topology.hosts[0], up=False),
+            link_state_command(topology.hosts[1], up=False),
+        ]
     if scenario in ("minority-partition", "isolated-leader"):
         return partition_commands(host, enabled=True)
     if scenario == "packet-loss":
@@ -626,7 +626,7 @@ def write_cluster_config(
         payload["apis"].append(
             {
                 "id": f"api-{index}",
-                "host": "api-local",
+                "host": f"api-node-{index}",
                 "bind": f"127.0.0.1:{API_BASE_PORT + index - 1}",
                 "advertise_url": f"http://127.0.0.1:{API_BASE_PORT + index - 1}",
             }
@@ -1709,6 +1709,93 @@ class MultihostValidator:
             raise ValidationFailure("during-loss command history count is not 1")
         return {
             "lost_host": host,
+            "lost_replicas": lost_nodes,
+            "old_leader": leader,
+            "old_term": old_term,
+            "new_leader": new_leader,
+            "new_term": new_term,
+            "remaining": remaining,
+            "final_leader": final_leader,
+            "writes": {
+                "before": initial.get("applied_index"),
+                "during": during.get("applied_index"),
+            },
+        }
+
+    def _scenario_two_host_loss(self) -> Dict[str, Any]:
+        """Lose the leader host and one other host simultaneously."""
+        leader = self._wait_stable_leader(self._all_nodes())
+        leader_host = self.topology.host_for_replica(leader)
+        second_host = next(
+            host for host in self.topology.hosts if host != leader_host
+        )
+        lost_hosts = [leader_host, second_host]
+        lost_nodes = [
+            node_id
+            for host in lost_hosts
+            for node_id in self.topology.replicas_for_host(host)
+        ]
+        remaining = self._remaining(lost_nodes)
+        if len(remaining) < 3:
+            raise ValidationFailure(
+                "two-host-loss must leave at least three replicas"
+            )
+        before_cmd = self._next_command("two-host-loss-before")
+        initial, _ = self._write_and_wait(leader, before_cmd)
+        self._wait_fully_applied()
+        old_term = self._status_snapshot()[leader].get("term")
+        during_cmd = self._next_command("two-host-loss-during")
+        during_index = 0
+
+        try:
+            for host in lost_hosts:
+                self.executor.run(link_state_command(host, up=False))
+            for node_id in lost_nodes:
+                self.processes.stop(node_id, force=True)
+            new_leader = self._wait_leader_change(
+                leader, remaining, DEFAULT_LEADER_TIMEOUT
+            )
+            new_term = self._status_snapshot()[new_leader].get("term")
+            if not isinstance(new_term, int) or new_term <= old_term:
+                raise ValidationFailure(
+                    f"new leader {new_leader} term {new_term} did not exceed "
+                    f"old term {old_term}"
+                )
+            during, during_index = self._write_and_wait(
+                new_leader, during_cmd, nodes=remaining
+            )
+            self._wait_applied(during_index, nodes=remaining)
+        finally:
+            for host in lost_hosts:
+                self.executor.run(
+                    link_state_command(host, up=True), check=False
+                )
+            for node_id in lost_nodes:
+                if not self.processes.is_running(node_id):
+                    self.processes.start(node_id)
+
+        self._wait_healthy(timeout=30.0)
+        final_leader = self._wait_stable_leader(self._all_nodes())
+        self._wait_fully_applied()
+        self._wait_applied(during_index)
+        snapshot = self.client.state(final_leader)
+        events = snapshot.get("events", {})
+        if not isinstance(events, dict):
+            raise ValidationFailure("leader state has no events map")
+        if before_cmd["uid"] not in events or during_cmd["uid"] not in events:
+            raise ValidationFailure(
+                "writes before/during two-host loss are missing after recovery"
+            )
+        if self._state_log_count(final_leader, before_cmd) != 1:
+            raise ValidationFailure(
+                "pre-failure command history count is not 1"
+            )
+        if self._state_log_count(final_leader, during_cmd) != 1:
+            raise ValidationFailure(
+                "during-loss command history count is not 1"
+            )
+        return {
+            "lost_hosts": lost_hosts,
             "lost_replicas": lost_nodes,
             "old_leader": leader,
             "old_term": old_term,

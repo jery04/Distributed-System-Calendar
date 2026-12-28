@@ -30,7 +30,9 @@ from server.native.ctl import (
 from server.native.tls import generate_certificates
 
 
-def write_cluster(tmp_path: Path, *, hosts=None) -> Path:
+def write_cluster(
+    tmp_path: Path, *, hosts=None, profile="local", api_hosts=None
+) -> Path:
     """Write a valid cluster config with host assignments and secret files."""
     hosts = hosts or {
         "n0": "host-a",
@@ -39,10 +41,15 @@ def write_cluster(tmp_path: Path, *, hosts=None) -> Path:
         "n3": "host-b",
         "n4": "host-b",
     }
+    api_hosts = api_hosts or {
+        "api-1": "host-api",
+        "api-2": "host-api",
+        "api-3": "host-api",
+    }
     cluster_dir = tmp_path / "cluster"
     cluster_dir.mkdir(parents=True, exist_ok=True)
     payload = {
-        "profile": "local",
+        "profile": profile,
         "internal_token_file": str(cluster_dir / "secrets" / "internal-token"),
         "api_tokens_file": str(cluster_dir / "secrets" / "api-tokens.json"),
         "auth_secret_file": str(cluster_dir / "secrets" / "auth-secret"),
@@ -66,7 +73,7 @@ def write_cluster(tmp_path: Path, *, hosts=None) -> Path:
         "apis": [
             {
                 "id": f"api-{index}",
-                "host": "host-api",
+                "host": api_hosts[f"api-{index}"],
                 "bind": f"127.0.0.1:{8080 + index}",
                 "advertise_url": f"http://127.0.0.1:{8080 + index}",
             }
@@ -188,6 +195,54 @@ def test_validate_cluster_warns_on_bad_placement_and_missing_files(tmp_path):
 
     cluster.replicas["n0"].tls_cert_file.unlink()
     with pytest.raises(CtlError, match="certificate"):
+        validate_cluster(cluster)
+
+
+def test_validate_cluster_rejects_colocated_replicas_in_production(tmp_path):
+    """Verify production placement requires one replica on each node."""
+    path = write_cluster(
+        tmp_path,
+        profile="lan",
+        hosts={
+            "n0": "host-a",
+            "n1": "host-a",
+            "n2": "host-b",
+            "n3": "host-c",
+            "n4": "host-d",
+        },
+        api_hosts={
+            "api-1": "api-a",
+            "api-2": "api-b",
+            "api-3": "api-c",
+        },
+    )
+    cluster = load_cluster_config(path)
+
+    with pytest.raises(CtlError, match="one replica per node"):
+        validate_cluster(cluster)
+
+
+def test_validate_cluster_rejects_colocated_apis_in_production(tmp_path):
+    """Verify production placement requires three distinct API nodes."""
+    path = write_cluster(
+        tmp_path,
+        profile="lan",
+        hosts={
+            "n0": "host-a",
+            "n1": "host-b",
+            "n2": "host-c",
+            "n3": "host-d",
+            "n4": "host-e",
+        },
+        api_hosts={
+            "api-1": "api-a",
+            "api-2": "api-a",
+            "api-3": "api-b",
+        },
+    )
+    cluster = load_cluster_config(path)
+
+    with pytest.raises(CtlError, match="3 distinct nodes"):
         validate_cluster(cluster)
 
 

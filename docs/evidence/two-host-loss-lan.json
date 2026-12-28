@@ -1,0 +1,92 @@
+{
+  "distribution": "1-1-1-1-1",
+  "duration_s": 11.52,
+  "evidence": "two-host-loss",
+  "hosts": [
+    {
+      "host": "host-a",
+      "ip": "10.200.0.11",
+      "replicas": [
+        "n0"
+      ]
+    },
+    {
+      "host": "host-b",
+      "ip": "10.200.0.12",
+      "replicas": [
+        "n1"
+      ]
+    },
+    {
+      "host": "host-c",
+      "ip": "10.200.0.13",
+      "replicas": [
+        "n2"
+      ]
+    },
+    {
+      "host": "host-d",
+      "ip": "10.200.0.14",
+      "replicas": [
+        "n3"
+      ]
+    },
+    {
+      "host": "host-e",
+      "ip": "10.200.0.15",
+      "replicas": [
+        "n4"
+      ]
+    }
+  ],
+  "one_leader_per_term": {
+    "leaders_by_term": {
+      "1": [
+        "n3"
+      ],
+      "2": [
+        "n4"
+      ]
+    },
+    "sweeps": 9,
+    "violations": []
+  },
+  "profile": "lan",
+  "reproduction": {
+    "command": "python -B deploy/validate_multihost.py --distribution 1-1-1-1-1 --profile lan --scenarios two-host-loss --windows 1 --window-seconds 1 --workdir <temporary-directory> --output <temporary-directory>/results.json",
+    "source": "sanitized projection of results.json (command log, PIDs and temporary workdir omitted)"
+  },
+  "result": "passed",
+  "scenario": {
+    "details": {
+      "final_leader": "n4",
+      "lost_hosts": [
+        "host-d",
+        "host-a"
+      ],
+      "lost_replicas": [
+        "n3",
+        "n0"
+      ],
+      "new_leader": "n4",
+      "new_term": 2,
+      "old_leader": "n3",
+      "old_term": 1,
+      "remaining": [
+        "n1",
+        "n2",
+        "n4"
+      ],
+      "writes": {
+        "before": 1,
+        "during": 2
+      }
+    },
+    "duration_s": 9.108,
+    "name": "two-host-loss",
+    "status": "passed"
+  },
+  "started_at_utc": "2026-12-28T03:03:18.927169+00:00",
+  "window_seconds": 1.0,
+  "windows": 1
+}

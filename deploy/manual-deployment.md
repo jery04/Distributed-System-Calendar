@@ -29,8 +29,9 @@ Web interface (Vite, 5173)
 
 | Failure | Behavior |
 | --- | --- |
-| 1 or 2 replicas down | Quorum remains 3/5 (or 4/5); writes and reads continue. Docker restarts failed containers (`restart: unless-stopped`) and the replica recovers from its SQLite file and catches up from the leader (log replication or snapshot install). |
-| 3 or more replicas down | No quorum. `/ready` returns 503, writes are rejected, and already committed data remains on disk. Service resumes once enough replicas return. |
+| 1 or 2 replicas down | Quorum remains 3/5 (or 4/5); writes and quorum-confirmed reads continue. If quorum cannot be confirmed, reads return 503 instead of serving stale data. Docker restarts failed containers (`restart: unless-stopped`) and the replica recovers from its SQLite file and catches up from the leader (log replication or snapshot install). |
+| Two logical hosts down in `1-1-1-1-1` | Two replicas are lost (3/5 remain). If the leader is one of them, the remaining replicas elect a new leader in a higher term and continue committing writes; `two-host-loss` passed with the local harness using emulated `lan`/`wan` profiles (`tc netem`, see `docs/evidence/two-host-loss-lan.json` and `docs/evidence/two-host-loss-wan.json`). This models two logical hosts on one physical machine with a simulated network profile, not two physical machines or a physical LAN/WAN. |
+| 3 or more replicas down | No quorum. `/ready` returns 503, writes are rejected, and reads are not served as valid (503). Already committed data remains on disk and service resumes once enough replicas return. |
 | Leader down | The remaining replicas elect a new leader (election timeout 0.5–1.5 s). APIs discover the highest-term leader and retry proposals up to 3 times. |
 | 1 or 2 APIs down | The remaining APIs keep serving; requests can be sent to any API. The web UI tries `/api/1`, `/api/2` and `/api/3` (proxied by Vite dev/preview to ports 8081–8083 on the same origin) in order and sticks to the last healthy API, so losing any two API containers does not break UI sessions, outbox retries or reads. |
 | Any two of the 8 containers | Covered by `deploy/caos-any-two.sh` (28 pairs): if both are replicas, 3/5 quorum remains; replica + API leaves 4/5 replicas and 2 APIs; two APIs leave 1 API and 5 replicas. |
@@ -104,11 +105,23 @@ entries (`n0..n4`) and exactly 3 stateless API entries (`api-1..api-3`). Each
 entry has a logical placement `host`, a `bind` listen address and an
 independent `advertise_url`; relative paths resolve beside the YAML file.
 
+Strict placement for `profile: lan` and `profile: wan`:
+
+- **one replica per logical host** (`n0..n4` on five distinct `host` values),
+  and
+- **three APIs on three distinct logical hosts** (`api-1..api-3`).
+
+`ClusterConfig.placement_violations()` enforces this and `sdcalctl validate`
+rejects a `lan`/`wan` configuration that violates it with `CtlError`. The
+historical `2-2-1` co-located placement from T17 is no longer accepted for
+LAN/WAN; it remains only as recorded history. The `profile: local` development
+profile still allows several components to share one host.
+
 ```bash
 # Generate the project CA and per-replica/API certificates once.
 python3 -m server.cmd.sdcalctl gen-certs --config cluster.yaml
 
-# Check files, counts and placement warnings (a host holding >2 replicas).
+# Check files, counts and strict placement (fails on LAN/WAN violations).
 python3 -m server.cmd.sdcalctl validate --config cluster.yaml
 
 # Start only the replicas placed on one host (docker default, or native).
@@ -125,8 +138,16 @@ auth/secret and TLS files named by the YAML (no duplicate secret environment
 variables are required). If replica URLs are `https://`, the API entry must
 have both `tls_cert_file` and `tls_key_file`: they are its client certificate
 to the replicas and its HTTPS server certificate for clients. `validate`
-prints placement warnings, and `sdcalctl status` shows leader, term, applied
+enforces strict placement for `lan`/`wan` and still emits warnings for risky
+non-production layouts, and `sdcalctl status` shows leader, term, applied
 index and every replica's view.
+
+Reads (`/v1/kv/{key}`, `/v1/status`, `/v1/availability`, `/v1/conflicts`,
+`/v1/sync`, `/v1/auth/me`, `/v1/users/*`, `/v1/keys`) require a leader with
+recently confirmed quorum. The cluster facade rejects the read with
+`NoLeaderError("raft: leader has no confirmed quorum")` and the API answers
+`503` when quorum cannot be confirmed, instead of serving a potentially stale
+leader snapshot.
 
 The client-side list of API URLs is the list of `apis[].advertise_url` values
 in `cluster.yaml` (for example `https://api-a.example:8081`,
@@ -174,7 +195,7 @@ from the replica shared secret:
 | Endpoint | Authentication |
 | --- | --- |
 | `GET /health`, `GET /ready`, `POST /v1/auth/register`, `POST /v1/auth/login` | Public (no bearer token). Register/login and `/ready` require `SDCAL_AUTH_SECRET`; register/login are rate-limited. `/ready` also requires a leader with quorum in cluster mode. |
-| `GET /v1/auth/me`, `POST /v1/users/validate`, `POST /v1/keys`, `POST /v1/commands`, `POST /v1/command`, `GET /v1/status`, `GET /v1/kv/{key}`, `GET /v1/availability`, `GET /v1/conflicts`, `GET /v1/sync` | Require `Authorization: Bearer <token>` issued by login/register or configured through `SDCAL_API_TOKENS`. `POST /v1/keys` registers the authenticated user's Ed25519 device public key (`key_id` and hex `public_key`); once a user has a registered key, commands for that user must carry a valid signature from that key. `GET /docs`, `GET /redoc` and `GET /openapi.json` are disabled (404). |
+| `GET /v1/auth/me`, `POST /v1/users/validate`, `POST /v1/keys`, `POST /v1/commands`, `POST /v1/command`, `GET /v1/status`, `GET /v1/kv/{key}`, `GET /v1/availability`, `GET /v1/conflicts`, `GET /v1/sync` | Require `Authorization: Bearer <token>` issued by login/register or configured through `SDCAL_API_TOKENS`. In cluster mode, read routes and `/v1/keys`/`/v1/users/validate` that consult the leader answer 503 when no confirmed-quorum leader exists. `POST /v1/keys` registers the authenticated user's Ed25519 device public key (`key_id` and hex `public_key`); once a user has a registered key, commands for that user must carry a valid signature from that key. `GET /docs`, `GET /redoc` and `GET /openapi.json` are disabled (404). |
 
 ### Additional API hardening
 

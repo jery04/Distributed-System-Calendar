@@ -186,6 +186,9 @@ def validate_cluster(cluster: ClusterConfig) -> List[str]:
             "raft: cluster must define exactly 3 APIs "
             f"(found {len(cluster.apis)})"
         )
+    violations = cluster.placement_violations()
+    if violations:
+        raise CtlError("; ".join(violations))
 
     _validate_certificate(cluster.tls_ca_file, "CA certificate")
     _validate_secret_file(cluster.internal_token_file, "internal token file")

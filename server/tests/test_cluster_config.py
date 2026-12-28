@@ -240,6 +240,36 @@ def test_cluster_config_warns_when_one_host_holds_too_many_replicas(
     assert "3" in warnings[0]
 
 
+def test_cluster_config_reports_strict_production_placement_violations(
+    tmp_path,
+):
+    """Verify production nodes must be unique one per replica and three APIs."""
+    payload = cluster_payload(tmp_path)
+    payload["profile"] = "lan"
+    for index, replica in enumerate(payload["replicas"]):
+        replica["host"] = f"node-{index}"
+    for index, api in enumerate(payload["apis"], start=1):
+        api["host"] = f"api-node-{index}"
+    path = write_cluster(tmp_path, payload)
+    config = load_cluster_config(path)
+
+    assert config.placement_violations() == ()
+
+    payload["replicas"][1]["host"] = "node-0"
+    payload["apis"][1]["host"] = "api-node-1"
+    path = write_cluster(tmp_path, payload)
+    violations = load_cluster_config(path).placement_violations()
+
+    assert any(
+        "node-0" in item and "one replica per node" in item
+        for item in violations
+    )
+    assert any(
+        "API" in item and "3 distinct nodes" in item
+        for item in violations
+    )
+
+
 def test_config_from_args_loads_one_replica_from_cluster_config(
     tmp_path,
 ):

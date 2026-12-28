@@ -34,18 +34,7 @@ def harness():
 
 
 def test_topologies_match_the_five_replica_placement_rules(harness):
-    """Verify 2-2-1 and 1-1-1-1-1 distribute all five replicas."""
-    two_two_one = harness.build_topology("2-2-1")
-    assert two_two_one.hosts == ("host-a", "host-b", "host-c")
-    assert two_two_one.replicas_for_host("host-a") == ["n0", "n1"]
-    assert two_two_one.replicas_for_host("host-b") == ["n2", "n3"]
-    assert two_two_one.replicas_for_host("host-c") == ["n4"]
-    assert [two_two_one.ip(host) for host in two_two_one.hosts] == [
-        "10.200.0.11",
-        "10.200.0.12",
-        "10.200.0.13",
-    ]
-
+    """Verify one replica per logical node and reject legacy co-location."""
     one_each = harness.build_topology("1-1-1-1-1")
     assert len(one_each.hosts) == 5
     for index, host in enumerate(one_each.hosts):
@@ -53,13 +42,16 @@ def test_topologies_match_the_five_replica_placement_rules(harness):
         assert one_each.ip(host) == f"10.200.0.{11 + index}"
 
     with pytest.raises(ValueError, match="distribution"):
+        harness.build_topology("2-2-1")
+    with pytest.raises(ValueError, match="distribution"):
         harness.build_topology("3-1-1")
 
 
 def test_network_setup_uses_namespaces_bridge_and_veth_pairs(harness):
     """Verify isolated netns/veth setup and reverse-order teardown."""
+    topology = harness.build_topology("1-1-1-1-1")
     plan = harness.build_plan(
-        harness.build_topology("2-2-1"),
+        topology,
         "lan",
         ["host-loss", "minority-partition", "packet-loss"],
         Path("/tmp/sdcal-plan"),
@@ -68,28 +60,28 @@ def test_network_setup_uses_namespaces_bridge_and_veth_pairs(harness):
     setup = [" ".join(argv) for argv in plan["network_setup"]]
     assert any("ip link add sdcal17br type bridge" in line for line in setup)
     assert any("ip addr add 10.200.0.1/24 dev sdcal17br" in line for line in setup)
-    assert sum("ip netns add" in line for line in setup) == 3
-    assert sum("type veth peer name eth0" in line for line in setup) == 3
+    assert sum("ip netns add" in line for line in setup) == 5
+    assert sum("type veth peer name eth0" in line for line in setup) == 5
     assert [
         line for line in setup if "ip addr add 10.200.0." in line and "dev eth0" in line
     ] == [
         f"ip netns exec {harness.namespace_for(host)} "
-        f"ip addr add {harness.build_topology('2-2-1').ip(host)}/24 dev eth0"
-        for host in ("host-a", "host-b", "host-c")
+        f"ip addr add {topology.ip(host)}/24 dev eth0"
+        for host in topology.hosts
     ]
     assert all("host-" in line for line in setup if "ip netns add" in line)
 
     teardown = [" ".join(argv) for argv in plan["network_teardown"]]
     assert teardown[-1] == "ip link del sdcal17br"
-    assert sum("ip netns del" in line for line in teardown[:-1]) == 3
-    assert sum(line.startswith("ip link del sdv17") for line in teardown[:-1]) == 3
+    assert sum("ip netns del" in line for line in teardown[:-1]) == 5
+    assert sum(line.startswith("ip link del sdv17") for line in teardown[:-1]) == 5
 
     hosts = {item["host"]: item for item in plan["hosts"]}
-    assert hosts["host-a"]["replicas"] == ["n0", "n1"]
-    assert hosts["host-c"]["replicas"] == ["n4"]
+    assert hosts["host-a"]["replicas"] == ["n0"]
+    assert hosts["host-e"]["replicas"] == ["n4"]
     assert len(plan["replica_commands"]) == 5
-    assert "host-a" in " ".join(plan["replica_commands"]["n1"])
-    assert "host-c" in " ".join(plan["replica_commands"]["n4"])
+    assert "host-a" in " ".join(plan["replica_commands"]["n0"])
+    assert "host-e" in " ".join(plan["replica_commands"]["n4"])
 
 
 def test_netem_and_iptables_commands_cover_lan_wan_loss_and_high_latency(
@@ -146,12 +138,13 @@ def test_cluster_config_generates_mtls_certs_for_topology_hosts(
     harness, tmp_path
 ):
     """Verify generated cluster.yaml satisfies validate_cluster and SANs."""
-    topology = harness.build_topology("2-2-1")
+    topology = harness.build_topology("1-1-1-1-1")
     cluster = harness.write_cluster_config(tmp_path / "cluster", topology, "wan")
 
     assert cluster.profile == "wan"
     assert set(cluster.replicas) == {f"n{i}" for i in range(5)}
     assert set(cluster.apis) == {"api-1", "api-2", "api-3"}
+    assert len({api.host for api in cluster.apis.values()}) == 3
     assert harness.validate_cluster(cluster) == []
     for index in range(5):
         spec = cluster.replicas[f"n{index}"]
@@ -183,6 +176,9 @@ def test_plan_lists_all_scenarios_and_marks_high_latency_wan_only(harness):
     assert lan_plan["scenarios"]["packet-loss"]["fault_commands"]
     assert lan_plan["scenarios"]["minority-partition"]["fault_commands"]
     assert lan_plan["scenarios"]["host-loss"]["fault_commands"]
+    assert len(
+        lan_plan["scenarios"]["two-host-loss"]["fault_commands"]
+    ) == 2
     assert any(
         "host-loss" in name for name in lan_plan["scenarios"]
     )
@@ -212,7 +208,7 @@ def test_parse_scenarios_and_cli_dry_run_emit_json_without_execution(
             sys.executable,
             str(REPO_ROOT / "deploy" / "validate_multihost.py"),
             "--distribution",
-            "2-2-1",
+            "1-1-1-1-1",
             "--profile",
             "wan",
             "--scenarios",
@@ -228,7 +224,7 @@ def test_parse_scenarios_and_cli_dry_run_emit_json_without_execution(
     )
     assert result.returncode == 0, result.stderr
     plan = json.loads(result.stdout)
-    assert plan["distribution"] == "2-2-1"
+    assert plan["distribution"] == "1-1-1-1-1"
     assert plan["profile"] == "wan"
     assert set(plan["scenarios"]) == {
         "host-loss",

@@ -2068,6 +2068,12 @@ warning). Full suite: **479 passed**, 0 failed, 0 skipped.
 Date: 2026-12-19
 Branch: `main`, after T16 (`87e1960`)
 
+> **Historical note (2026-12-27):** the `2-2-1` cells below were produced
+> before strict placement was enforced. Current `sdcalctl validate` and
+> `deploy/validate_multihost.py` accept only `1-1-1-1-1` for `lan`/`wan`
+> (one replica per logical host and APIs on three distinct logical hosts); see
+> T21.
+
 ### Changes
 
 - Added `deploy/validate_multihost.py`, a Linux-only harness that builds real
@@ -2579,3 +2585,72 @@ Branch: `main` at `4e9a040` plus uncommitted security changes
   fixture. The multi-host local validation fixture (`validate_local.py` /
   `validate_multihost.py`) and chaos scripts were not re-run. Data volumes
   and real data were not touched.
+
+## T21 — Architecture report, strict placement, quorum-confirmed reads and two-host-loss
+
+Date: 2026-12-27 (evidence 2026-12-28 UTC)
+Branch: `main` at `ccebca0` plus uncommitted delivery changes
+
+### Changes
+
+- **Architecture report without Ray** (`docs/ARCHITECTURE_REPORT.md`, Spanish):
+  five required sections — service and guarantees, architecture without Ray,
+  per-component sheet, end-to-end operation, and two failures/recovery — with
+  the Ray/native decision table, Python-vs-Go justification, library
+  restrictions, 10-field experimental record and explicit limits (single
+  physical host).
+- **Quorum-confirmed reads.** `NativeRaftCluster.call_leader()` now requires
+  a two-sweep stable leader with `quorum_available` and a recent
+  `quorum_confirmed` from the leader; otherwise it raises
+  `NoLeaderError("raft: leader has no confirmed quorum")` and the API returns
+  HTTP 503. Covered by
+  `test_native_cluster_rejects_leader_reads_without_quorum_confirmation`
+  and the unconfirmed-quorum write/readiness tests.
+- **Strict placement.** `ClusterConfig.placement_violations()` enforces one
+  replica per logical host (`n0..n4`) and three APIs on three distinct logical
+  hosts for `lan`/`wan`; `profile: local` keeps development co-location.
+  `validate_cluster()` raises `CtlError` on violations. Tests in
+  `test_cluster_config.py` and `test_sdcalctl.py`.
+- **Harness.** `deploy/validate_multihost.py` now builds only `1-1-1-1-1`
+  (rejects `2-2-1`), places APIs on `api-node-1..3`, and adds the
+  `two-host-loss` scenario (link down + forced stop on the leader's host and
+  one other host, write during the outage, recovery of both, state and unique
+  `/sync` verification, continuous one-leader-per-term monitor).
+- **Evidence (emulated LAN/WAN profiles).** `two-host-loss` executed with
+  five network namespaces under `unshare -Urnm` and `tc netem` emulating the
+  `lan`/`wan` profiles (not a physical LAN/WAN or multi-machine test):
+  - LAN: lost `host-d`/`n3` (leader) + `host-a`/`n0`; new leader `n4` term 2;
+    remaining `n1,n2,n4`; writes before/during 1/2; 9 monitor sweeps, 0
+    violations; scenario 9.108 s, total 11.52 s; `passed`.
+  - WAN: lost `host-b`/`n1` (leader) + `host-a`/`n0`; new leader `n3` term 2;
+    remaining `n2,n3,n4`; writes before/during 1/2; 21 sweeps, 0 violations;
+    scenario 17.984 s, total 23.397 s; `passed`.
+  - Sanitized JSON: `docs/evidence/two-host-loss-lan.json` and
+    `docs/evidence/two-host-loss-wan.json`; verified to contain no tokens,
+    secrets, private keys or certificates.
+- **Documentation.** `deploy/operations-runbook.md` and
+  `deploy/manual-deployment.md` now state strict placement, quorum-confirmed
+  reads (503 without quorum), the `two-host-loss` evidence and its
+  single-physical-host limit; T17 `2-2-1` entries are marked historical.
+
+### Verification
+
+- `/tmp/opencode/sdcal-venv/bin/python -m pytest -m "not integration"`:
+  **516 passed**, 22 deselected (1 third-party Starlette/httpx warning).
+- `/tmp/opencode/sdcal-venv/bin/python -m pytest -m integration`: **22
+  passed**, 516 deselected (~3 min 56 s); total **538 passed, 0 failed**.
+- Scenario commands and results are recorded in the runbook and architecture
+  report; raw run directories are under
+  `/tmp/opencode/evidence-two-host-loss/`.
+- Not executed: the full T17/T19 campaigns again; T17/T19/T20 results remain
+  historical records.
+
+### Open issues
+
+- The five logical nodes and three API labels still run on one Linux physical
+  host; physical-host failure tolerance is not claimed. No physical LAN/WAN
+  or multi-machine deployment was tested: `lan`/`wan` are emulated profiles
+  applied with `tc netem` on local namespaces.
+- The broad statistical campaign, Ray/native comparison (`be70bbd`
+  prototype), Phase 1 archive and AI disclosure remain for the final
+  evaluation and oral defense.

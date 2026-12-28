@@ -312,22 +312,31 @@ class NativeRaftCluster:
     def call_leader(
         self, method: str, *args: Any, attempts: int = 3
     ) -> Any:
-        """Call one read-only endpoint on the confirmed leader."""
+        """Call one read-only endpoint on a quorum-confirmed leader."""
         last_error: Optional[BaseException] = None
         for _ in range(attempts):
-            leader_id = self.leader()
+            status = self.status()
+            leader_id = status["leader_id"]
             if leader_id is None:
-                raise NoLeaderError("raft: no leader available")
+                last_error = None
+                continue
+            if not status["quorum_available"]:
+                last_error = NoLeaderError(
+                    "raft: leader has no confirmed quorum"
+                )
+                continue
             try:
-                status, payload = self._leader_request(
+                status_code, payload = self._leader_request(
                     leader_id, method, args
                 )
             except (TransportError, ValueError) as exc:
                 last_error = exc
                 continue
-            if status == 200:
+            if status_code == 200:
                 return payload
-            last_error = _request_error(status, payload)
+            last_error = _request_error(status_code, payload)
+        if isinstance(last_error, NoLeaderError):
+            raise last_error
         raise NoLeaderError("raft: leader unavailable") from last_error
 
     def snapshot(self, include_log: bool = False) -> Dict[str, Any]:

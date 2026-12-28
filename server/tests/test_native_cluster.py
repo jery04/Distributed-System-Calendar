@@ -340,9 +340,27 @@ def test_native_cluster_rejects_unconfirmed_leader_quorum_and_writes(
 
     assert response.status_code == 503
     assert response.json()["detail"]["reason"] == (
-        "raft: command not committed (no quorum)"
+        "raft: leader has no confirmed quorum"
     )
-    assert [node for node, _ in fake_cluster.propose_requests] == ["n0"]
+    assert fake_cluster.propose_requests == []
+    cluster.close()
+
+
+def test_native_cluster_rejects_leader_reads_without_quorum_confirmation(
+    fake_cluster,
+):
+    """Verify reads fail instead of serving a stale isolated leader."""
+    fake_cluster.set_nodes(
+        n0=leader_status(confirmed=False),
+        n1=follower_status(node="n1"),
+        n2=follower_status(node="n2"),
+        n3=follower_status(node="n3"),
+        n4=follower_status(node="n4"),
+    )
+    cluster = fake_cluster.client()
+
+    with pytest.raises(NoLeaderError, match="quorum"):
+        cluster.snapshot()
     cluster.close()
 
 
@@ -487,7 +505,13 @@ def test_native_cluster_client_timeout_is_configurable_and_separate(
 
 def test_native_cluster_sends_configured_internal_token(fake_cluster):
     """Verify protected leader endpoints receive the shared secret."""
-    fake_cluster.set_nodes(n0=leader_status(term=1, confirmed=True))
+    fake_cluster.set_nodes(
+        n0=leader_status(term=1, confirmed=True),
+        n1=follower_status(leader="n0", term=1, node="n1"),
+        n2=follower_status(leader="n0", term=1, node="n2"),
+        n3=follower_status(leader="n0", term=1, node="n3"),
+        n4=follower_status(leader="n0", term=1, node="n4"),
+    )
     cluster = fake_cluster.client()
 
     assert cluster.accounts_snapshot() == fake_cluster.accounts
@@ -510,7 +534,13 @@ def test_native_cluster_sends_configured_internal_token(fake_cluster):
 
 def test_native_cluster_availability_uses_one_snapshot(fake_cluster):
     """Verify availability is computed locally from one leader snapshot."""
-    fake_cluster.set_nodes(n0=leader_status(term=1, confirmed=True))
+    fake_cluster.set_nodes(
+        n0=leader_status(term=1, confirmed=True),
+        n1=follower_status(leader="n0", term=1, node="n1"),
+        n2=follower_status(leader="n0", term=1, node="n2"),
+        n3=follower_status(leader="n0", term=1, node="n3"),
+        n4=follower_status(leader="n0", term=1, node="n4"),
+    )
     cluster = fake_cluster.client()
 
     result = cluster.availability(

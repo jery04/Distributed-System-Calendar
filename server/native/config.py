@@ -133,6 +133,34 @@ class ClusterConfig:
     tls_ca_file: Path
     source: Path
 
+    def placement_violations(self) -> Tuple[str, ...]:
+        """Return strict placement violations for LAN/WAN profiles.
+
+        Logical node names must place one replica per node and the three
+        stateless APIs on three distinct nodes. Multiple logical nodes may
+        still share a physical computer during local tests; the local profile
+        keeps its co-located development behavior.
+        """
+        if self.profile == "local":
+            return ()
+        violations = []
+        counts: Dict[str, int] = {}
+        for replica in self.replicas.values():
+            counts[replica.host] = counts.get(replica.host, 0) + 1
+        for host, count in sorted(counts.items()):
+            if count != 1:
+                violations.append(
+                    f"raft: host {host!r} holds {count} replicas; "
+                    "production placement requires one replica per node"
+                )
+        api_hosts = sorted({api.host for api in self.apis.values()})
+        if len(api_hosts) != CLUSTER_API_COUNT:
+            violations.append(
+                f"raft: APIs must be placed on {CLUSTER_API_COUNT} distinct "
+                f"nodes; found hosts {api_hosts!r}"
+            )
+        return tuple(violations)
+
     def placement_warnings(self) -> Tuple[str, ...]:
         """Warn when one host holds more than two of the five replicas."""
         counts: Dict[str, int] = {}
