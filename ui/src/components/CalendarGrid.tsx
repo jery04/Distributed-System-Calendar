@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, MouseEvent as ReactMouseEvent } from "react";
 import { CircleCheck, CircleX, Megaphone, ShieldCheck, UserRound, UsersRound, VolumeX } from "lucide-react";
-import type { CustomCalendar, GroupEvent } from "../types/protocol";
+import type { CalendarShare, CustomCalendar, GroupEvent } from "../types/protocol";
 import { localConflict } from "../lib/conflicts";
-import { eventCustomCalendarId, isEventCalendarVisible } from "../lib/calendars";
+import { eventCustomCalendarId, eventSharedCalendarOwner, isEventCalendarVisible } from "../lib/calendars";
 import { formatAmPmTime } from "../lib/timeFormat";
 
 interface Props {
@@ -19,6 +19,7 @@ interface Props {
   groupVisible: boolean;
   currentUser: string;
   sharedCalendarColors: Record<string, string>;
+  calendarShares: CalendarShare[];
   showCancelled: boolean;
   onSelect: (event: GroupEvent) => void;
   onQuickCreate?: (date: Date, start: string, end: string) => void;
@@ -97,13 +98,17 @@ function eventVisuals(
   customCalendars: CustomCalendar[],
   currentUser: string,
   sharedCalendarColors: Record<string, string>,
+  calendarShares: CalendarShare[],
+  visibleUsers: string[],
   view: EventCardView,
   isPendingInvitation: boolean,
   isAcceptedInvitation: boolean
 ): EventVisuals {
-  const sharedColor = event.organizer === currentUser || isAcceptedInvitation
+  const sharedOwner = eventSharedCalendarOwner(event, currentUser, visibleUsers, calendarShares);
+  const colorOwner = sharedOwner ?? (isAcceptedInvitation ? undefined : event.organizer);
+  const sharedColor = event.organizer === currentUser || !colorOwner
     ? undefined
-    : sharedCalendarColors[event.organizer];
+    : sharedCalendarColors[colorOwner];
   const calendarId = eventCustomCalendarId(event, customCalendars);
   const layer = calendarId
     ? customCalendars.find((calendar) => calendar.id === calendarId)
@@ -457,6 +462,8 @@ export function CalendarGrid(props: Props) {
               props.customCalendars,
               props.currentUser,
               props.sharedCalendarColors,
+              props.calendarShares,
+              props.busyUsers,
               "agenda",
               isPendingInvitation,
               isAcceptedInvitation
@@ -588,6 +595,8 @@ export function CalendarGrid(props: Props) {
                 props.customCalendars,
                 props.currentUser,
                 props.sharedCalendarColors,
+                props.calendarShares,
+                props.busyUsers,
                 "month",
                 isPendingInvitation,
                 isAcceptedInvitation
@@ -654,6 +663,8 @@ export function CalendarGrid(props: Props) {
           props.customCalendars,
           props.currentUser,
           props.sharedCalendarColors,
+          props.calendarShares,
+          props.busyUsers,
           "grid",
           isPendingInvitation,
           isAcceptedInvitation

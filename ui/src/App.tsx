@@ -931,7 +931,14 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
   const canEditDetailEvent = Boolean(currentDetailEvent && (
     currentDetailEvent.organizer === user
     || (currentDetailEvent.maskedPrivate !== true && calendarShares.some((share) =>
-      share.owner === currentDetailEvent.organizer
+      (
+        share.owner === currentDetailEvent.organizer
+        || (
+          currentDetailEvent.kind === "group"
+          && (currentDetailEvent.payload.calendar_id ?? "group") === "group"
+          && currentDetailEvent.participants.includes(share.owner)
+        )
+      )
       && (share.calendar === currentDetailEvent.kind
         || share.calendar === currentDetailEvent.payload.calendar_id)
       && (share.permissions?.[user] ?? share.permission) === "edit"
@@ -1013,7 +1020,7 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
             pendingInvitationUids={pendingInvitationUids}
             acceptedInvitationUids={acceptedInvitationUids}
             customCalendars={customCalendars}
-            busyUsers={selectedFriendUsers} personalVisible={personalVisible} groupVisible={groupVisible} currentUser={user} sharedCalendarColors={sharedCalendarColors} showCancelled={showCancelled}
+            busyUsers={selectedFriendUsers} personalVisible={personalVisible} groupVisible={groupVisible} currentUser={user} sharedCalendarColors={sharedCalendarColors} calendarShares={calendarShares} showCancelled={showCancelled}
               onSelect={setDetailEvent} onQuickCreate={(_day, start, end) => {
                 setCreateMode("personal");
                 setCreateRange({ start, end });

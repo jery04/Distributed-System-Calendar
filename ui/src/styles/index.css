@@ -606,6 +606,22 @@ button { cursor: pointer; }
   outline: none;
 }
 .auth-form input:focus { border-color: var(--accent); }
+.auth-password-field { position: relative; }
+.auth-password-field input { width: 100%; padding-right: 42px; }
+.auth-password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 9px;
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+.auth-password-toggle:hover { color: var(--text); }
 .auth-form small { margin-top: 6px; color: var(--muted); font-size: 10px; }
 .auth-submit { width: 100%; margin-top: 22px; height: 44px; border-radius: 22px; }
 .auth-error { margin: 14px 0 0; color: #f28b82; font-size: 12px; }

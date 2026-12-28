@@ -149,25 +149,31 @@ def event_calendar_shares(
     event: Dict[str, Any],
     calendar_shares: Dict[str, Dict[str, Dict[str, Any]]],
 ) -> List[Dict[str, Any]]:
-    """Find calendar shares that grant access to the event."""
-    owner_shares = calendar_shares.get(event.get("organizer"), {})
-    if not isinstance(owner_shares, dict):
-        return []
+    """Find shares for the assigned calendar from its organizer or participants."""
     payload = event.get("payload")
     calendar_id = payload.get("calendar_id") if isinstance(payload, dict) else None
-    kind = event.get("kind")
-    # Custom layers are an additional placement of the event. Personal/group
-    # events also remain in their default calendar, so sharing the default
-    # calendar must include events placed in a custom layer.
-    calendar_ids = [
-        calendar_id if isinstance(calendar_id, str) else kind,
-        kind,
-    ]
-    return [
-        owner_shares[calendar]
-        for calendar in dict.fromkeys(calendar_ids)
-        if isinstance(calendar, str) and calendar in owner_shares
-    ]
+    if not isinstance(calendar_id, str):
+        calendar_id = (
+            event.get("kind")
+            if event.get("kind") in ("personal", "group")
+            else None
+        )
+    if calendar_id is None:
+        return []
+    owners = [event.get("organizer")]
+    if event.get("kind") == "group" and calendar_id == "group":
+        participants = event.get("participants", [])
+        if isinstance(participants, list):
+            owners.extend(participants)
+    shares = []
+    for owner in dict.fromkeys(owners):
+        owner_shares = calendar_shares.get(owner)
+        if not isinstance(owner_shares, dict):
+            continue
+        share = owner_shares.get(calendar_id)
+        if isinstance(share, dict):
+            shares.append(share)
+    return shares
 
 
 def share_permission_for_user(

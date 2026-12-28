@@ -403,6 +403,7 @@ def test_calendar_editor_can_exclude_accepted_meeting_from_availability():
     )
     meeting["payload"] = {
         "kind": "group",
+        "calendar_id": "group",
         "start": "2026-11-21T10:00:00Z",
         "end": "2026-11-21T11:00:00Z",
         "participants": ["bob"],
@@ -508,6 +509,7 @@ def test_hidden_private_event_with_details_share_remains_masked():
     )
     event["payload"] = {
         "kind": "personal",
+        "calendar_id": "personal",
         "title": "Privado normal",
         "start": "2026-12-24T14:00:00Z",
         "end": "2026-12-24T15:00:00Z",
@@ -544,6 +546,7 @@ def test_hidden_private_event_cannot_be_edited_by_calendar_editor():
     )
     event["payload"] = {
         "kind": "personal",
+        "calendar_id": "personal",
         "title": "Privado normal",
         "start": "2026-12-24T14:00:00Z",
         "end": "2026-12-24T15:00:00Z",
@@ -586,6 +589,7 @@ def test_public_hidden_availability_keeps_details_and_marks_availability_unknown
     )
     event["payload"] = {
         "kind": "personal",
+        "calendar_id": "personal",
         "title": "Pasear al Perro",
         "start": "2026-12-24T14:00:00Z",
         "end": "2026-12-24T15:00:00Z",
@@ -626,6 +630,7 @@ def test_shared_public_details_include_event_availability(permission, event_avai
     )
     event["payload"] = {
         "kind": "personal",
+        "calendar_id": "personal",
         "title": "Evento público",
         "start": "2026-12-24T14:00:00Z",
         "end": "2026-12-24T15:00:00Z",
@@ -714,6 +719,7 @@ def test_calendar_share_controls_private_visibility_and_edit_access():
     event = request(msg_id="01J00000000000000000000036")
     event["payload"] = {
         "kind": "personal",
+        "calendar_id": "personal",
         "title": "Privado",
         "start": "2026-11-21T10:00:00Z",
         "end": "2026-11-21T11:00:00Z",
@@ -750,6 +756,7 @@ def test_calendar_share_controls_private_visibility_and_edit_access():
     )
     update["payload"] = {
         "kind": "personal",
+        "calendar_id": "personal",
         "title": "Actualizado por Bob",
         "start": "2026-11-21T12:00:00Z",
         "end": "2026-11-21T13:00:00Z",
@@ -813,6 +820,7 @@ def test_calendar_share_requires_recipient_acceptance():
     event = request(msg_id="01J00000000000000000000190", uid="alice:private-calendar-event")
     event["payload"] = {
         "kind": "personal",
+        "calendar_id": "personal",
         "title": "Evento privado",
         "start": "2026-12-24T10:00:00Z",
         "end": "2026-12-24T11:00:00Z",
@@ -888,6 +896,7 @@ def test_calendar_share_supports_per_user_permissions():
     event = request(msg_id="01J00000000000000000000036")
     event["payload"] = {
         "kind": "personal",
+        "calendar_id": "personal",
         "title": "Privado",
         "start": "2026-11-21T10:00:00Z",
         "end": "2026-11-21T11:00:00Z",
@@ -1000,8 +1009,157 @@ def test_custom_calendar_share_controls_event_visibility_and_edit_access():
     assert fsm.apply(private_edit)["code"] == 403
 
 
-def test_default_calendar_share_exposes_events_placed_in_custom_calendar():
-    """Default personal/group shares include events placed in custom layers."""
+def test_calendar_share_does_not_include_events_from_another_calendar():
+    """A share grants access only to events assigned to that calendar."""
+    fsm = CalendarFSM()
+    share = request()
+    share["type"] = "SHARE_CALENDAR"
+    share["uid"] = "alice:calendar:personal"
+    share["payload"] = {
+        "calendar": "personal",
+        "users": ["bob"],
+        "permission": "details",
+    }
+    assert fsm.apply(share)["code"] == 200
+    accept_calendar_share(fsm, "alice", "personal", "bob")
+
+    personal_event = request(
+        msg_id="01J00000000000000000000045",
+        uid="alice:personal-event",
+    )
+    personal_event["payload"] = {
+        "kind": "personal",
+        "title": "Calendario personal",
+        "calendar_id": "personal",
+    }
+    assert fsm.apply(personal_event)["code"] == 200
+
+    custom_event = request(
+        msg_id="01J00000000000000000000046",
+        uid="alice:custom-event",
+    )
+    custom_event["payload"] = {
+        "kind": "personal",
+        "title": "Otra capa",
+        "calendar_id": "custom-calendar",
+    }
+    assert fsm.apply(custom_event)["code"] == 200
+
+    assert set(fsm.sync_for("bob")["snapshot"]["events"]) == {
+        personal_event["uid"]
+    }
+
+
+def test_group_calendar_share_includes_legacy_group_event_without_calendar_id():
+    """Legacy group events belong to the shared default group calendar."""
+    fsm = CalendarFSM()
+    share = request()
+    share["type"] = "SHARE_CALENDAR"
+    share["uid"] = "alice:calendar:group"
+    share["payload"] = {
+        "calendar": "group",
+        "users": ["bob"],
+        "permission": "details",
+    }
+    assert fsm.apply(share)["code"] == 200
+    accept_calendar_share(fsm, "alice", "group", "bob")
+
+    group_event = request(
+        msg_id="01J00000000000000000000047",
+        uid="alice:legacy-group-event",
+    )
+    group_event["payload"] = {
+        "kind": "group",
+        "title": "Reunión heredada",
+        "start": "2026-12-24T10:00:00Z",
+        "end": "2026-12-24T11:00:00Z",
+        "participants": ["carol"],
+    }
+    assert fsm.apply(group_event)["code"] == 200
+
+    bob_events = fsm.sync_for("bob")["snapshot"]["events"]
+    assert bob_events[group_event["uid"]]["payload"]["title"] == "Reunión heredada"
+
+
+def test_personal_calendar_share_includes_legacy_event_without_calendar_id():
+    """Legacy personal events belong to the shared default personal calendar."""
+    fsm = CalendarFSM()
+    share = request()
+    share["type"] = "SHARE_CALENDAR"
+    share["uid"] = "alice:calendar:personal"
+    share["payload"] = {
+        "calendar": "personal",
+        "users": ["bob"],
+        "permission": "details",
+    }
+    assert fsm.apply(share)["code"] == 200
+    accept_calendar_share(fsm, "alice", "personal", "bob")
+
+    personal_event = request(
+        msg_id="01J00000000000000000000048",
+        uid="alice:legacy-personal-event",
+    )
+    personal_event["payload"] = {
+        "kind": "personal",
+        "title": "Evento personal heredado",
+    }
+    assert fsm.apply(personal_event)["code"] == 200
+
+    bob_events = fsm.sync_for("bob")["snapshot"]["events"]
+    assert bob_events[personal_event["uid"]]["payload"]["title"] == "Evento personal heredado"
+
+
+def test_group_calendar_share_from_participant_applies_to_event():
+    """A participant's group-calendar share also grants access to the event."""
+    fsm = CalendarFSM()
+    group_event = request(
+        msg_id="01J00000000000000000000048",
+        uid="alice:participant-shared-event",
+    )
+    group_event["payload"] = {
+        "kind": "group",
+        "calendar_id": "group",
+        "participants": ["bob", "carol", "dave"],
+        "title": "Reunión compartida por participante",
+        "start": "2027-01-24T10:00:00Z",
+        "end": "2027-01-24T11:00:00Z",
+    }
+    assert fsm.apply(group_event)["code"] == 200
+    fsm.attendance[group_event["uid"]] = {
+        "bob": "ACCEPTED",
+        "carol": "ACCEPTED",
+        "dave": "DECLINED",
+    }
+
+    share = request(
+        msg_id="01J00000000000000000000049",
+        sender="bob",
+        uid="bob:calendar:group",
+    )
+    share["type"] = "SHARE_CALENDAR"
+    share["payload"] = {
+        "calendar": "group",
+        "users": ["dave"],
+        "permission": "edit",
+    }
+    assert fsm.apply(share)["code"] == 200
+    accept_calendar_share(fsm, "bob", "group", "dave")
+
+    matching_shares = fsm_module.event_calendar_shares(
+        fsm.events[group_event["uid"]],
+        fsm.calendar_shares,
+    )
+    assert len(matching_shares) == 1
+    assert fsm_module.share_permission_for_user(matching_shares[0], "dave") == "edit"
+    assert fsm._can_edit_event(fsm.events[group_event["uid"]], "dave")
+
+    custom_group_event = copy.deepcopy(fsm.events[group_event["uid"]])
+    custom_group_event["payload"]["calendar_id"] = "custom-calendar"
+    assert fsm_module.event_calendar_shares(custom_group_event, fsm.calendar_shares) == []
+
+
+def test_default_calendar_share_excludes_events_placed_in_custom_calendar():
+    """Default calendar shares exclude events assigned to custom layers."""
     fsm = CalendarFSM()
     share = request()
     share["type"] = "SHARE_CALENDAR"
@@ -1028,9 +1186,8 @@ def test_default_calendar_share_exposes_events_placed_in_custom_calendar():
     }
     assert fsm.apply(custom_event)["code"] == 200
 
-    bob_event = fsm.sync_for("bob")["snapshot"]["events"][custom_event["uid"]]
-    assert bob_event["masked"] is True
-    assert bob_event["is_private"] is True
+    bob_events = fsm.sync_for("bob")["snapshot"]["events"]
+    assert custom_event["uid"] not in bob_events
 
     public_custom_event = request(
         msg_id="01J00000000000000000000051",
@@ -1046,8 +1203,8 @@ def test_default_calendar_share_exposes_events_placed_in_custom_calendar():
     }
     assert fsm.apply(public_custom_event)["code"] == 200
 
-    bob_public_event = fsm.sync_for("bob")["snapshot"]["events"][public_custom_event["uid"]]
-    assert bob_public_event["payload"]["title"] == "Evento público en Hobbies"
+    bob_events = fsm.sync_for("bob")["snapshot"]["events"]
+    assert public_custom_event["uid"] not in bob_events
 
 
 def test_freebusy_share_only_counts_events_in_the_shared_calendar():
@@ -1694,6 +1851,7 @@ def test_public_event_is_visible_to_other_users_in_sync():
     event = request(msg_id="01J00000000000000000000018")
     event["payload"] = {
         "title": "Public",
+        "calendar_id": "personal",
         "visibility": "public",
     }
 
@@ -1721,6 +1879,7 @@ def test_public_event_description_is_shared_but_owner_settings_are_redacted():
     event = request(msg_id="01J00000000000000000000053")
     event["payload"] = {
         "kind": "personal",
+        "calendar_id": "personal",
         "title": "Public",
         "description": "Detalles del evento",
         "visibility": "public",
@@ -1765,6 +1924,7 @@ def test_shared_editor_cannot_change_owner_only_event_settings():
     event = request(msg_id="01J00000000000000000000037")
     event["payload"] = {
         "kind": "personal",
+        "calendar_id": "personal",
         "title": "Public",
         "description": "Original description",
         "start": "2026-11-21T10:00:00Z",
@@ -2023,6 +2183,7 @@ def test_event_visibility_matrix_for_owner_details_edit_and_freebusy():
         "participants": [],
         "visibility": "private",
         "payload": {
+            "calendar_id": "personal",
             "title": "Secret",
             "description": "Hidden",
             "location": "Hidden",

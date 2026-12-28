@@ -8,6 +8,45 @@ export function eventCustomCalendarId(event: GroupEvent, customCalendars: Custom
   return null;
 }
 
+function eventShareCalendarId(event: GroupEvent) {
+  return event.payload.calendar_id ?? event.kind;
+}
+
+function eventCalendarShares(
+  event: GroupEvent,
+  currentUser: string,
+  calendarShares: CalendarShare[]
+) {
+  const calendarId = eventShareCalendarId(event);
+  return calendarShares.filter((share) =>
+    share.users.includes(currentUser)
+    && share.calendar === calendarId
+    && (
+      share.owner === event.organizer
+      || (
+        event.kind === "group"
+        && calendarId === "group"
+        && (event.masked === true || event.participants.includes(share.owner))
+      )
+    )
+  );
+}
+
+export function eventSharedCalendarOwner(
+  event: GroupEvent,
+  currentUser: string,
+  visibleUsers: string[],
+  calendarShares: CalendarShare[]
+) {
+  const visibleShares = eventCalendarShares(event, currentUser, calendarShares)
+    .filter((share) => visibleUsers.includes(share.owner));
+  if (event.maskedOwner && visibleShares.some((share) => share.owner === event.maskedOwner)) {
+    return event.maskedOwner;
+  }
+  return visibleShares.find((share) => share.owner !== event.organizer)?.owner
+    ?? visibleShares.find((share) => share.owner === event.organizer)?.owner;
+}
+
 export function isEventCalendarVisible(
   event: GroupEvent,
   customCalendars: CustomCalendar[],
@@ -40,15 +79,20 @@ export function isEventVisibleToUser(
     && event.state !== "CANCELLED"
     && event.state !== "EXPIRED"
     && (!response || response === "NEEDS_ACTION");
-  const hasSharedCalendarAccess = calendarShares.some((share) =>
-    share.owner === event.organizer
-    && share.users.includes(currentUser)
+  const matchingShares = eventCalendarShares(event, currentUser, calendarShares);
+  const hasSharedCalendarAccess = matchingShares.some((share) =>
+    (share.permissions?.[currentUser] ?? share.permission) === "details"
+    || (share.permissions?.[currentUser] ?? share.permission) === "edit"
+  );
+  const hasVisibleSharedCalendarAccess = matchingShares.some((share) =>
+    visibleUsers.includes(share.owner)
     && (
-      share.calendar === event.kind
-      || share.calendar === event.payload.calendar_id
+      (share.permissions?.[currentUser] ?? share.permission) === "details"
+      || (share.permissions?.[currentUser] ?? share.permission) === "edit"
     )
-    && ((share.permissions?.[currentUser] ?? share.permission) === "details"
-      || (share.permissions?.[currentUser] ?? share.permission) === "edit")
+  );
+  const hasVisibleCalendarShare = matchingShares.some((share) =>
+    visibleUsers.includes(share.owner)
   );
   if (
     event.kind === "group"
@@ -56,7 +100,6 @@ export function isEventVisibleToUser(
     && event.participants.includes(currentUser)
     && response?.endsWith("DECLINED")
     && !hasSharedCalendarAccess
-    && !visibleUsers.includes(event.organizer)
   ) {
     return false;
   }
@@ -65,7 +108,7 @@ export function isEventVisibleToUser(
     && hasSharedCalendarAccess
     && !hasAcceptedInvitation
     && !hasPendingInvitation
-    && !visibleUsers.includes(event.organizer)
+    && !hasVisibleSharedCalendarAccess
   ) {
     return false;
   }
@@ -73,21 +116,9 @@ export function isEventVisibleToUser(
     || event.participants.includes(currentUser)
     || (
       event.masked === true
-      && visibleUsers.includes(event.organizer)
+      && hasVisibleCalendarShare
     )
-    || (
-      visibleUsers.includes(event.organizer)
-      && calendarShares.some((share) =>
-        share.owner === event.organizer
-        && share.users.includes(currentUser)
-        && (
-          share.calendar === event.kind
-          || share.calendar === event.payload.calendar_id
-        )
-        && ((share.permissions?.[currentUser] ?? share.permission) === "details"
-          || (share.permissions?.[currentUser] ?? share.permission) === "edit")
-      )
-    );
+    || hasVisibleSharedCalendarAccess;
 }
 
 export function maskDeclinedSharedEvent(
@@ -103,7 +134,6 @@ export function maskDeclinedSharedEvent(
     || event.organizer === currentUser
     || !event.participants.includes(currentUser)
     || !response?.endsWith("DECLINED")
-    || !visibleUsers.includes(event.organizer)
     || event.state === "CANCELLED"
     || event.state === "EXPIRED"
     || event.state === "NOT_CONFIRMED"
@@ -113,14 +143,8 @@ export function maskDeclinedSharedEvent(
     return event;
   }
 
-  const matchingShares = calendarShares.filter((share) =>
-    share.owner === event.organizer
-    && share.users.includes(currentUser)
-    && (
-      share.calendar === event.kind
-      || share.calendar === event.payload.calendar_id
-    )
-  );
+  const matchingShares = eventCalendarShares(event, currentUser, calendarShares);
+  if (!matchingShares.some((share) => visibleUsers.includes(share.owner))) return event;
   const permissions = matchingShares.map(
     (share) => share.permissions?.[currentUser] ?? share.permission
   );
@@ -140,7 +164,10 @@ export function maskDeclinedSharedEvent(
     kind: event.kind,
     participants: [],
     masked: true,
-    maskedOwner: event.organizer,
+    maskedOwner: matchingShares.find((share) =>
+      visibleUsers.includes(share.owner)
+      && (share.permissions?.[currentUser] ?? share.permission) === "freebusy"
+    )?.owner ?? event.organizer,
     maskedAvailability: event.payload.availability === "free" ? "available" : "busy",
     maskedPermission: "freebusy",
     ...(event.payload.hide_from_freebusy ? { availabilityHidden: true as const } : {}),

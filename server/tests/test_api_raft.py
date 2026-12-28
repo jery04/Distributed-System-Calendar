@@ -80,6 +80,7 @@ class FakeCluster:
                     "visibility": "public",
                     "payload": {
                         "title": "Público",
+                        "calendar_id": "personal",
                         "description": "Detalles públicos",
                         "visibility": "public",
                         "privacy": "public",

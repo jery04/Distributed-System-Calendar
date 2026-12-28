@@ -1,4 +1,5 @@
 import { FormEvent, useState } from "react";
+import { Eye, EyeOff } from "lucide-react";
 import { login, register } from "../lib/api";
 import { clearUserLocalData } from "../lib/userStorage";
 import type { AuthSession } from "../lib/api";
@@ -11,6 +12,7 @@ export function AuthScreen({ onAuthenticated }: Props) {
   const [mode, setMode] = useState<"register" | "login">("register");
   const [userId, setUserId] = useState("");
   const [password, setPassword] = useState("");
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -81,17 +83,34 @@ export function AuthScreen({ onAuthenticated }: Props) {
           />
           <small>3–32 caracteres: letras, números, punto, guion o guion bajo.</small>
           <label htmlFor="auth-password">Contraseña</label>
-          <input
-            id="auth-password"
-            type="password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            maxLength={256}
-            autoComplete={mode === "register" ? "new-password" : "current-password"}
-            minLength={mode === "register" ? 8 : undefined}
-            placeholder={mode === "register" ? "Al menos 8 caracteres" : "Tu contraseña"}
-            required
-          />
+          <div className="auth-password-field">
+            <input
+              id="auth-password"
+              type={passwordVisible ? "text" : "password"}
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              maxLength={256}
+              autoComplete={mode === "register" ? "new-password" : "current-password"}
+              minLength={mode === "register" ? 8 : undefined}
+              placeholder={mode === "register" ? "Al menos 8 caracteres" : "Tu contraseña"}
+              required
+            />
+            <button
+              className="auth-password-toggle"
+              type="button"
+              aria-label="Mantener presionado para ver la contraseña"
+              title="Mantener presionado para ver la contraseña"
+              onPointerDown={(event) => {
+                event.preventDefault();
+                setPasswordVisible(true);
+              }}
+              onPointerUp={() => setPasswordVisible(false)}
+              onPointerLeave={() => setPasswordVisible(false)}
+              onPointerCancel={() => setPasswordVisible(false)}
+            >
+              {passwordVisible ? <EyeOff size={18} /> : <Eye size={18} />}
+            </button>
+          </div>
           {error && <p className="auth-error" role="alert">{error}</p>}
           <button className="primary-button auth-submit" type="submit" disabled={submitting}>
             {submitting
