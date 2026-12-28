@@ -26,9 +26,10 @@
 
 SD Calendario es un calendario compartido con cuentas de usuario, eventos
 personales y de grupo, invitaciones y ciclo de vida de eventos, disponibilidad,
-detección de conflictos, compartición de calendarios y sincronización
-incremental. El cliente web y el cliente Python offline pueden crear y
-modificar eventos, consultar disponibilidad y sincronizar el estado.
+detección de conflictos, compartición de calendarios con invitaciones y
+respuesta, y sincronización incremental. El cliente web y el cliente Python
+offline pueden crear y modificar eventos, consultar disponibilidad y
+sincronizar el estado.
 
 La arquitectura separa dos planos:
 
@@ -48,11 +49,11 @@ API falla o devuelve `5xx`.
 
 | Garantía | Implementación actual | Evidencia y límite |
 | --- | --- | --- |
-| Un solo líder por término | Elección Raft con pre-voto, voto persistente y solo votos para logs al menos tan actualizados; el líder exige quórum de votos. | `server/ray_app/consensus/node.py`; monitor `one-leader-per-term` con `0` violaciones en T17 y en los escenarios `two-host-loss` LAN/WAN (9 y 21 barridos, respectivamente). |
+| Un solo líder por término | Elección Raft con pre-voto, voto persistente y solo votos para logs al menos tan actualizados; el líder exige quórum de votos. | `server/ray_app/consensus/node.py`; monitor `one-leader-per-term` con `0` violaciones en T17 y en los escenarios `two-host-loss` con perfiles LAN/WAN emulados localmente (9 y 21 barridos, respectivamente). |
 | Las escrituras confirmadas se aplican en orden y una sola vez | El líder persiste la entrada antes de replicarla; solo confirma entradas del término actual replicadas en mayoría; la FSM es determinista y deduplica por `(sender_id, msg_id)`. | `server/ray_app/consensus/node.py`, `server/ray_app/fsm.py`; `no-duplicate-writes` y comprobación de historial único en `two-host-loss`. |
 | Lecturas sin quórum no se sirven como si el clúster estuviera sano | `NativeRaftCluster.status()` confirma líder en dos barridos, exige `alive_replicas >= quorum_size` y `quorum_confirmed` reciente en el líder. `call_leader()` rechaza la lectura con `NoLeaderError("raft: leader has no confirmed quorum")`; la API la traduce a `503`. | `server/native/cluster.py`, `server/native/replica.py`, `server/ray_app/api.py`; pruebas `test_native_cluster_rejects_leader_reads_without_quorum_confirmation` y `test_native_cluster_rejects_unconfirmed_leader_quorum_and_writes`. |
-| Tolerancia a pérdida de hasta dos réplicas | Quórum 3 de 5. Con `1-1-1-1-1` la pérdida de dos nodos deja tres réplicas y permite elegir líder y confirmar escrituras. | `two-host-loss` LAN y WAN reales; T17 histórico `host-loss`, `minority-partition`, `isolated-leader` y `rolling-restart`. |
-| Tolerancia a pérdida de hasta dos APIs | Las tres APIs son sin estado; la UI conmuta entre bases y el cliente puede reintentar otra API. | `ui/src/lib/api.ts`; documentación y pruebas de failover; el script histórico `caos-any-two.sh` cubrió las 28 parejas de contenedores. |
+| Tolerancia a pérdida de hasta dos réplicas | Quórum 3 de 5. Con `1-1-1-1-1` la pérdida de dos nodos deja tres réplicas y permite elegir líder y confirmar escrituras. | `two-host-loss` con perfiles LAN/WAN emulados localmente; T17 histórico (también emulado localmente) `host-loss`, `minority-partition`, `isolated-leader` y `rolling-restart`. |
+| Tolerancia a pérdida de hasta dos APIs | Las tres APIs son sin estado; la UI conmuta entre bases y el cliente puede reintentar otra API. | `ui/src/lib/api.ts`; documentación y pruebas de failover; el script histórico `caos-any-two.sh` cubrió las 28 parejas de contenedores (cobertura histórica, no reejecutada en esta entrega). |
 | Durabilidad local | SQLite con `journal_mode=WAL` y `synchronous=FULL`; log y snapshots cifrados con AES-256-GCM; log escrito antes de mutar el estado en memoria; snapshots y compactación. | `server/ray_app/consensus/storage.py`, `pkg/security.py`; pruebas `test_encryption.py`, T17 `replica-restart` y `empty-data-replacement`. |
 | Integridad de la identidad y de los comandos | Tokens Bearer firmados con `SDCAL_AUTH_SECRET`; contraseñas con scrypt y sal por cuenta; claves de dispositivo Ed25519 y verificación de firma cuando existe clave registrada; `SDCAL_REQUIRE_SIGNATURES=1` para modo estricto. | `server/ray_app/auth.py`, `pkg/protocol/envelope.py`, `server/ray_app/api.py`; pruebas de autenticación y endurecimiento. |
 | Confidencialidad y autenticación entre componentes | mTLS con CA propia entre APIs y réplicas, y entre réplicas; `X-SDCAL-Internal-Token` en endpoints internos; TLS obligatorio en listeners públicos fuera de loopback salvo opt-in explícito de desarrollo. | `server/native/tls.py`, `server/native/auth.py`, `server/cmd/sdcald.py`, `server/cmd/sdcal_replica.py`; pruebas mTLS y seguridad. |
@@ -97,7 +98,7 @@ afirma una garantía formal de linealizabilidad más fuerte que esa comprobació
  └─────────┬──────────┘  └─────────┬──────────┘  └─────────┬──────────┘
            └───────────────────────┼───────────────────────┘
                                    │ NativeRaftCluster: /status, /propose,
-                                   │ /message, /state, /sync, /accounts, /keys
+                                   │ /state, /sync, /accounts, /keys
                  HTTPS/mTLS + X-SDCAL-Internal-Token
                                    ▼
         ┌──────────────┬──────────────┬──────────────┬──────────────┬──────────────┐
@@ -110,7 +111,9 @@ afirma una garantía formal de linealizabilidad más fuerte que esa comprobació
                  uno por nodo lógico en LAN/WAN (1-1-1-1-1)
 ```
 
-No existe un nodo coordinador, head, GCS, dashboard ni actor Ray. El líder es
+Las réplicas intercambian los mensajes Raft entre sí mediante `POST /message`
+con codec JSON versionado y mTLS. No existe un nodo coordinador, head, GCS,
+dashboard ni actor Ray. El líder es
 una de las cinco réplicas Raft y puede ser reemplazado por elección. Cada
 réplica es un proceso Python independiente con un hilo de ticks y un pool de
 envío HTTP; cada API es un proceso independiente que construye un
@@ -148,7 +151,8 @@ perfiles `lan` y `wan`:
 convivencia de varios componentes en un mismo host para desarrollo. El harness
 `deploy/validate_multihost.py` solo construye la distribución `1-1-1-1-1`; la
 distribución histórica `2-2-1` de T17 ya no es aceptada por la validación
-estricta y se conserva únicamente como resultado histórico.
+estricta y solo queda registrada como resultado histórico en
+`docs/MIGRATION_LOG.md` (sus JSON brutos no están en el repositorio).
 
 El harness crea cinco namespaces de red y nombres lógicos `host-a..host-e`,
 un bridge `sdcal17br`, un par veth por host, certificados mTLS de proyecto,
@@ -163,13 +167,16 @@ configuración del harness; el host físico sigue siendo uno.
 1. **Escritura:** la API autentica el Bearer, valida identidad del remitente,
    comprueba la firma Ed25519 si procede y construye/recibe el comando. Para
    `REQUEST` de grupo y `SHARE_CALENDAR` valida además que los usuarios
-   referenciados existan consultando el snapshot de cuentas.
-   `RESPOND_CALENDAR_SHARE` solo acepta una invitación pendiente del remitente.
+   referenciados existan consultando el snapshot de cuentas. `SHARE_CALENDAR`
+   acepta permisos `freebusy`, `details` o `edit` y deja a los destinatarios
+   como invitación pendiente hasta que respondan; `RESPOND_CALENDAR_SHARE`
+   solo acepta (`ACCEPTED`/`DECLINED`) una invitación pendiente del remitente.
    Después llama a `cluster.propose(command)`.
 2. **Descubrimiento del líder:** `NativeRaftCluster.propose()` obtiene el líder
    mediante dos barridos consecutivos de `/status`; exige coincidencia de
    líder y término y que ninguna réplica reporte un término mayor. Si no hay
-   líder o falla la petición, reintenta hasta tres veces.
+   líder confirmado falla de inmediato; si falla una petición al líder,
+   reintenta hasta tres intentos.
 3. **Propuesta y commit:** la réplica líder recibe `POST /propose`, añade la
    entrada al log, la persiste cifrada en SQLite, la replica con
    `AppendEntries` por HTTP y confirma cuando una mayoría del término actual
@@ -180,11 +187,15 @@ configuración del harness; el host físico sigue siendo uno.
    `msg_id` devuelve el resultado original con `deduplicated: true` y no crea
    una segunda entrada en el estado. La FSM mantiene una ventana acotada de
    historial y de IDs vistos.
-5. **Lectura:** `/v1/kv/{key}`, `/v1/status`, `/v1/availability`,
-   `/v1/conflicts`, `/v1/sync`, `/v1/auth/me`, `/v1/users/*` y `/v1/keys`
-   usan el snapshot del líder cuando el clúster está configurado. La fachada
-   exige quórum confirmado antes de llamar al líder y la API convierte
-   `NoLeaderError` en `503`.
+5. **Lectura y consultas sobre estado aplicado:** `/v1/kv/{key}`,
+   `/v1/availability`, `/v1/conflicts`, `/v1/sync`, `GET /v1/users/search`,
+   `POST /v1/users/validate`, la comprobación de cuentas en `POST
+   /v1/auth/login` y las validaciones de usuarios/claves que preceden a una
+   escritura usan el snapshot del líder cuando el clúster está configurado.
+   La fachada exige quórum confirmado antes de llamar al líder y la API
+   convierte `NoLeaderError` en `503`. `GET /v1/status` devuelve el estado
+   agregado (incluido `quorum_available`) sin exigir quórum y `GET
+   /v1/auth/me` solo valida el Bearer; `/ready` sí responde `503` sin quórum.
 6. **Sincronización incremental:** `/v1/sync` devuelve entradas aplicadas
    posteriores al cursor y, opcionalmente, un snapshot; el cliente offline
    guarda un `sync_state` y reconcilia eventos remotos. La UI mantiene una
@@ -195,9 +206,11 @@ configuración del harness; el host físico sigue siendo uno.
    atrasada, el líder le envía entradas faltantes o `InstallSnapshot`.
 8. **Mantenimiento de certificados y claves:** `gen-certs` crea la CA del
    proyecto y certificados hoja por réplica/API; la rotación de hoja y la
-   rotación completa de CA están documentadas en el runbook. La clave de
-   cifrado en reposo se comparte entre réplicas mediante archivo o entorno y
-   debe respaldarse junto con las bases.
+   rotación completa de CA están documentadas en el runbook. Cada réplica usa
+   por defecto su propia clave en `n*.db.key` junto a su base, o una clave
+   compartida configurada con `SDCAL_DATA_ENCRYPTION_KEY_FILE` o
+   `SDCAL_DATA_ENCRYPTION_KEY`; la clave correspondiente debe respaldarse
+   junto con la base.
 
 ### 2.5 Justificación de Python frente a Go
 
@@ -218,10 +231,10 @@ Razones concretas de la entrega:
   conflictos ni control de concurrencia por nosotros.
 - El modelo de ejecución es principalmente E/S y serialización: cada réplica
   usa un lock de consenso para ordenar ticks y RPC, y libera el lock durante
-  los envíos HTTP. El GIL no impide el paralelismo de E/S; las pruebas reales
-  muestran elección, escrituras y recuperación dentro de los timeouts de los
-  perfiles LAN (timeout de transporte 0.3 s, elección 1.5–3 s) y WAN (1.0 s,
-  3–6 s).
+  los envíos HTTP. El GIL no impide el paralelismo de E/S; las pruebas
+  ejecutadas localmente con perfiles emulados muestran elección, escrituras y
+  recuperación dentro de los timeouts de los perfiles LAN (timeout de
+  transporte 0.3 s, elección 1.5–3 s) y WAN (1.0 s, 3–6 s).
 - La mantenibilidad y la trazabilidad didáctica pesan más que el rendimiento
   máximo: el código de consenso y la FSM son legibles, inspeccionables y
   cubiertos por una suite amplia.
@@ -249,13 +262,13 @@ el riesgo de una segunda implementación superan el beneficio.
 | Área | Prototipo Ray histórico (`be70bbd`, Ray 2.61.0) | Decisión nativa actual | Motivo / evidencia | Límite o consecuencia |
 | --- | --- | --- | --- | --- |
 | Runtime de réplicas | Actores Ray con placement y descubrimiento por GCS. | Cinco procesos Python normales `RaftReplica`/`ReplicaRuntime`. | Elimina head/GCS/dashboard y dependencias pesadas; el ciclo de vida queda en `sdcalctl`/Docker/systemd. | El operador debe supervisar procesos; no hay recolocación automática de actores. |
-| Transporte | `RayTransport`/llamadas a actores. | HTTP(S) síncrono con codec JSON versionado y longitud/acceso controlados; `NativeTransport` con cooldown de fallos. | Protocolo explícito, inspeccionable y probado contra particiones/latencia reales con `tc`/`iptables`. | HTTP añade sobrecarga de serialización; los timeouts se ajustan por perfil. |
+| Transporte | `RayTransport`/llamadas a actores. | HTTP(S) síncrono con codec JSON versionado y longitud/acceso controlados; `NativeTransport` con cooldown de fallos. | Protocolo explícito, inspeccionable y probado con particiones y latencia inyectadas localmente mediante `tc`/`iptables` en namespaces de red. | HTTP añade sobrecarga de serialización; los timeouts se ajustan por perfil. |
 | Coordinador / líder | Cluster wrapper sobre réplicas y consultas de cluster Ray. | `NativeRaftCluster` descubre líder por doble barrido de `/status`; lecturas exigen quórum confirmado. | No hay coordinador externo; las APIs pueden hablar con cualquier réplica y las lecturas no se sirven sin quórum. | Si no hay líder estable o quórum, la petición devuelve `503`. |
-| Placement | `raft_placement.py` estricto/auto/off sobre nodos Ray. | `cluster.yaml` + `placement_violations()`: `1-1-1-1-1` y tres APIs en tres nodos para LAN/WAN. | Regla explícita, validada antes del arranque, alineada con el modelo de fallos de dos nodos. | `2-2-1` solo queda como resultado histórico T17; no es un placement de producción válido. |
+| Placement | `raft_placement.py` estricto/auto/off sobre nodos Ray. | `cluster.yaml` + `placement_violations()`: `1-1-1-1-1` y tres APIs en tres nodos para LAN/WAN. | Regla explícita, validada antes del arranque, alineada con el modelo de fallos de dos nodos. | `2-2-1` solo queda registrado como resultado histórico de T17; no es un placement válido actualmente. |
 | Estado y persistencia | `SQLiteStorage` por réplica. | Se conserva y se refuerza: WAL, `synchronous=FULL`, cifrado AES-256-GCM, bloqueo exclusivo. | Durable y auditable sin servicio de almacenamiento externo. | La clave debe respaldarse con la base; no hay rotación automática de clave. |
 | API | FastAPI sobre coordinador/ray_app. | Misma API FastAPI, sin estado, conectada a `NativeRaftCluster`; `sdcald --config` por API. | Reutiliza rutas, autenticación y contrato ya probados. | Las APIs deben recibir la lista de réplicas y secretos; el cliente debe conocer las APIs. |
 | Observabilidad | Métricas orientadas a Ray. | `ReplicaMetrics` locale con ticks, espera de lock, gaps de heartbeat, cambios de término/líder y errores de transporte; `/metrics` autenticado. | Diagnóstico directo de consenso sin GCS ni dashboard. | No hay trazas distribuidas ni agregador central; el operador consulta cada réplica. |
-| Pruebas y validación | Suite Ray y actores. | Suite nativa, integración de procesos reales, harness LAN/WAN y operaciones T19. | Cobertura del comportamiento real sin depender de Ray; T20 dejó 520 pruebas pasando en la suite histórica. | La evidencia de 5 nodos sigue siendo local en un único host físico. |
+| Pruebas y validación | Suite Ray y actores. | Suite nativa, integración de procesos locales, harness local con perfiles LAN/WAN emulados y operaciones T19 históricas. | Cobertura del comportamiento real sin depender de Ray; la validación actual suma 541 pruebas (519 no-integration + 22 integration), frente a las 520 de T20 histórico. | La evidencia de 5 nodos sigue siendo local en un único host físico. |
 
 ---
 
@@ -282,9 +295,10 @@ sus dependencias.
 - **Protocolo:** HTTP/JSON; Bearer para `/v1/*`; envelope de comandos con
   `msg_id`, `sequence`, `sender_id`, `payload` y firma Ed25519 cuando
   corresponde.
-- **Decisiones:** probar las tres bases en orden y conservar la última sana;
-  reintentar solo errores transitorios; conservar sesión ante `5xx` salvo
-  `401/403`; registrar clave de dispositivo antes de vaciar la cola.
+- **Decisiones:** probar las tres bases en orden circular desde
+  `activeApiIndex` y conservar la última sana; reintentar solo errores
+  transitorios; conservar sesión ante `5xx` salvo `401/403`; registrar clave
+  de dispositivo antes de vaciar la cola.
 - **Fallo propio/de dependencias:** si una API falla, conmuta; si todas fallan,
   conserva la proyección local y encola; un `401/403` invalida la sesión; un
   fallo del navegador pierde el estado local no sincronizado salvo que esté en
@@ -316,8 +330,9 @@ sus dependencias.
   mapear ausencia de líder/quórum a `503`; limitar intentos de login/registro.
 - **Fallo propio/de dependencias:** una API puede caer sin afectar al clúster;
   si todas caen, el cliente no puede hablar con el plano de servicio; si el
-  clúster no tiene líder/quórum devuelve `503`; si el líder cambia durante la
-  petición, `propose` reintenta el descubrimiento.
+  clúster no tiene líder/quórum devuelve `503`. Si no hay líder confirmado,
+  `propose` falla de inmediato; si cambia el líder o falla una petición al
+  líder, redescubre y reintenta hasta tres intentos.
 
 ### 3.3 Fachada `NativeRaftCluster`
 
@@ -330,14 +345,16 @@ sus dependencias.
   `/accounts`, `/keys`, `/sync`; `NoLeaderError` o `TransportError`.
 - **Estado:** pool de conexiones HTTP keep-alive por origen y última conexión
   activa; no guarda estado del calendario.
-- **Dependencias:** `PooledHttpClient`, `NativeTransport` (indirectamente en
-  réplicas), `pkg` y `server.ray_app.consensus.transport.TransportError`.
+- **Dependencias:** `PooledHttpClient`, `pkg`, `TransportError` de
+  `server.ray_app.consensus.transport`, y `NoLeaderError`/`_run_calendar_query`
+  de `server.ray_app.raft_cluster`.
 - **Protocolo:** HTTP(S)/JSON con `X-SDCAL-Internal-Token`; dos barridos de
   `/status` para confirmar líder y término; `POST /propose` para escrituras.
 - **Decisiones:** descartar líder obsoleto si otra réplica reporta término
   mayor; exigir `quorum_available` y `quorum_confirmed` también en lecturas;
-  reintentar hasta tres veces; reutilizar conexiones y reintentar una vez un
-  socket keep-alive cerrado por el servidor.
+  sin líder confirmado fallar de inmediato y reintentar fallos de petición
+  hasta tres intentos; reutilizar conexiones y reintentar una vez un socket
+  keep-alive cerrado por el servidor.
 - **Fallo propio/de dependencias:** si no hay quórum devuelve `NoLeaderError`
   y la API responde `503`; si una réplica cae, el barrido tolera su ausencia;
   si el líder cambia, la siguiente iteración redescubre; si todas las réplicas
@@ -369,9 +386,9 @@ sus dependencias.
   lock y exponer los endpoints internos.
 - **Ubicación:** `server/native/replica.py`, `server/ray_app/raft_actor.py`,
   `server/cmd/sdcal_replica.py`.
-- **Entradas/salidas:** `POST /message` (codec binario JSON versionado),
+- **Entradas/salidas:** `POST /message` (codec JSON versionado),
   `POST /propose` (JSON), `GET /state`, `/accounts`, `/keys`, `/sync`,
-  `/status`, `/metrics`, `POST /snapshot`, `/metrics/reset`; `GET /health`
+  `/status`, `/metrics`, `POST /snapshot`, `POST /metrics/reset`; `GET /health`
   público; respuestas JSON/binarias.
 - **Estado:** `RaftReplica` (`RaftNode`, log en memoria, `CalendarFSM`),
   `ReplicaRuntime` (hilo de tick, lock, pool de envío, métricas), SQLite
@@ -425,15 +442,17 @@ sus dependencias.
 
 - **Responsabilidad:** aplicar comandos del protocolo de forma determinista:
   cuentas, claves de dispositivo, eventos personales/grupales, invitaciones,
-  contadores, reanclaje, cierre/reapertura, cancelación, compartición,
-  disponibilidad, conflictos, historial y sincronización.
+  contadores, reanclaje, cierre/reapertura, cancelación, compartición y
+  respuesta a sus invitaciones, disponibilidad, conflictos, historial y
+  sincronización.
 - **Ubicación:** `server/ray_app/fsm.py`, `server/ray_app/state.py`,
   `pkg/protocol/`.
 - **Entradas/salidas:** comandos `REGISTER_ACCOUNT`,
   `REGISTER_DEVICE_KEY` o sobres `Envelope`; resultados `{code, ...}` y
   proyecciones filtradas por usuario.
-- **Estado:** cuentas, claves, eventos, asistencia, contadores, shares, busy,
-  `seen` para deduplicación, historial acotado y `applied_index`.
+- **Estado:** cuentas, claves, eventos, asistencia, contadores, shares e
+  invitaciones de compartición, busy, `seen` para deduplicación, historial
+  acotado y `applied_index`.
 - **Dependencias:** `pkg/protocol/envelope.py`, `canonical.py`; no usa relojes
   ni aleatoriedad durante `apply`.
 - **Protocolo:** validación estricta de campos, tipos, secuencias y
@@ -465,8 +484,9 @@ sus dependencias.
   AAD por contexto; `PRAGMA journal_mode=WAL`, `synchronous=FULL`,
   `secure_delete=ON`; transacciones atómicas.
 - **Decisiones:** cifrar log y snapshot en reposo, aceptar lectura de filas
-  legacy en texto plano y reescribirlas cifradas; crear claves con modo
-  `0600`; fallar si la clave no mide 32 bytes o la autenticación falla.
+  legacy en texto plano (se reescriben cifradas en el siguiente guardado de
+  snapshot, no durante la carga); crear claves con modo `0600`; fallar si la
+  clave no mide 32 bytes o la autenticación falla.
 - **Fallo propio/de dependencias:** corrupción o pérdida de clave hace
   ilegibles log/snapshots; un lock ocupado impide arrancar una segunda
   réplica; un fallo de disco puede impedir persistencia y por tanto el avance
@@ -539,10 +559,14 @@ sus dependencias.
   Docker opcional.
 - **Protocolo:** CLI y archivos; `sdcalctl validate` falla con `CtlError` si
   hay violación de placement, certificados/secretos inválidos o conteos
-  incorrectos; los perfiles `local`, `lan` y `wan` fijan timeouts.
+  incorrectos; requiere que certificados y archivos de secretos ya existan
+  (por eso `gen-certs` se ejecuta antes de `validate`). Los perfiles `local`,
+  `lan` y `wan` fijan timeouts.
 - **Decisiones:** no permitir `2-2-1` en LAN/WAN; exigir 5 réplicas y 3 APIs;
-  `up/rolling-restart` esperan lock y salud; Docker usa `restart:
-  unless-stopped`; el runtime nativo deja el ciclo de vida al operador.
+  `up` inicia los procesos del host sin esperar salud y `status` consulta el
+  estado agregado; `rolling-restart` comprueba que no se pierda quórum y
+  espera la recuperación de cada réplica; Docker usa `restart: unless-stopped`;
+  el runtime nativo deja el ciclo de vida al operador.
 - **Fallo propio/de dependencias:** una configuración inválida se rechaza
   antes de arrancar; un fallo de `sdcalctl` no modifica el consenso más allá
   de los procesos que alcance a detener; el operador debe respetar el límite
@@ -578,8 +602,8 @@ sus dependencias.
 - **Ubicación:** `server/native/metrics.py`, endpoints `/metrics` y
   `/metrics/reset` de `server/native/replica.py`.
 - **Entradas/salidas:** eventos del runtime; snapshot JSON por réplica.
-- **Estado:** histogramas acotados en memoria por proceso; se reinician con
-  `POST /metrics/reset`.
+- **Estado:** listas de muestras en memoria por proceso (la implementación
+  actual no impone un tope de tamaño); se reinician con `POST /metrics/reset`.
 - **Dependencias:** `ReplicaRuntime`; sin dependencia de Ray ni de un
   colector externo.
 - **Protocolo:** HTTP(S)/JSON autenticado con `X-SDCAL-Internal-Token` y mTLS.
@@ -587,9 +611,11 @@ sus dependencias.
   nearest-rank; `term_changes` como señal principal de inestabilidad y
   `leader_changes` como señal secundaria.
 - **Fallo propio/de dependencias:** las métricas se pierden al reiniciar el
-  proceso y no son fuente de verdad; si la réplica no responde, el operador
-  debe usar `sdcalctl status` o sondas de red para distinguir caída de red de
-  proceso.
+  proceso y no son fuente de verdad; en ejecuciones largas las listas de
+  muestras crecen sin tope, por lo que es telemetría de diagnóstico y no un
+  sistema de métricas acotado de producción; si la réplica no responde, el
+  operador debe usar `sdcalctl status` o sondas de red para distinguir caída de
+  red de proceso.
 
 ---
 
@@ -602,26 +628,35 @@ Desde la raíz del repositorio, con Python 3.10+ y dependencias instaladas:
 ```bash
 python3 -m pip install -e ".[test]"
 
-# 1) Configuración de ejemplo y certificados de proyecto
-python3 -B -m server.cmd.sdcalctl validate --config cluster.yaml
+# 1) Crear los archivos de secretos referenciados por cluster.yaml
+#    (auth_secret_file, internal_token_file, api_tokens_file) con al menos
+#    32 caracteres y permisos restrictivos; distribuir cluster.yaml y secretos.
+
+# 2) Generar la CA del proyecto y los certificados hoja de réplicas y APIs
 python3 -B -m server.cmd.sdcalctl gen-certs --config cluster.yaml
 
-# 2) Arrancar las réplicas de cada host lógico (réplica n0..n4)
+# 3) Validar archivos, conteos y placement estricto
+python3 -B -m server.cmd.sdcalctl validate --config cluster.yaml
+
+# 4) Arrancar las réplicas de cada host lógico (réplica n0..n4)
 python3 -B -m server.cmd.sdcalctl up --config cluster.yaml --host host-a --runtime native
 # repetir para host-b..host-e según cluster.yaml
 
-# 3) Arrancar las tres APIs en sus nodos lógicos
+# 5) Arrancar las tres APIs en sus nodos lógicos
 python3 -B -m server.cmd.sdcald --config cluster.yaml --api-id api-1
 python3 -B -m server.cmd.sdcald --config cluster.yaml --api-id api-2
 python3 -B -m server.cmd.sdcald --config cluster.yaml --api-id api-3
 
-# 4) Estado agregado
+# 6) Estado agregado (leader, término, applied_index, quórum)
 python3 -B -m server.cmd.sdcalctl status --config cluster.yaml
 ```
 
-`validate` debe ejecutarse antes de `up`: en `lan`/`wan` rechaza cualquier
-configuración que no sea una réplica por nodo lógico o que no tenga tres APIs
-en tres nodos distintos. Los secretos y certificados indicados por el YAML se
+`validate` exige que los archivos de secretos y los certificados ya existan,
+por eso se ejecuta después de crearlos y de `gen-certs`, y antes de `up`: en
+`lan`/`wan` rechaza cualquier configuración que no sea una réplica por nodo
+lógico o que no tenga tres APIs en tres nodos distintos. `up` arranca los
+procesos del host sin esperar salud; el operador comprueba `sdcalctl status`,
+`/ready` y `/health`. Los secretos y certificados indicados por el YAML se
 distribuyen a cada host; las claves privadas se escriben con permisos `0600`.
 La clave de cifrado en reposo debe respaldarse con las bases.
 
@@ -803,7 +838,7 @@ La petición seguida es la escritura **`two-host-loss-during`**, con un
    celebran una elección y eligen un líder en término `2` (`n4` LAN, `n3`
    WAN). El harness propone `two-host-loss-during` al nuevo líder y reintenta
    la misma petición si encuentra `503`, `409` o un error de red. El líder la
-   persiste, la replica a las tres réplicas restantes y la confirma por
+   persiste, la replica a las otras dos réplicas restantes y la confirma por
    mayoría 3/5. La respuesta es `code: 200` con `applied_index: 2`.
 3. **Recuperación:** se levantan los enlaces y se reinician las réplicas
    caídas desde su SQLite. El nuevo líder establece contacto y les replica las
@@ -820,16 +855,18 @@ La petición seguida es la escritura **`two-host-loss-during`**, con un
 
 **Qué observa el cliente:**
 
-- En el harness, el cliente interno de réplica ve la perdida de conexión o
+- En el harness, el cliente interno de réplica ve la pérdida de conexión o
   errores `5xx/409` mientras el líder antiguo está caído, y luego un `200` con
   la escritura confirmada en el nuevo líder. Los reintentos usan el mismo
   `msg_id`.
 - En el camino de API/SDK, `NativeRaftCluster.propose` hace dos barridos de
-  `/status`, redescubre al nuevo líder y reintenta hasta tres veces; si no hay
-  quórum devuelve `NoLeaderError`, que la API expone como `503`. La UI prueba
-  las tres APIs y conserva la operación en su cola local hasta que una API
-  responde; el outbox Python mantiene el comando `PENDING` y lo reenvía con
-  el mismo `msg_id`.
+  `/status` para confirmar líder y término; si no hay líder confirmado falla
+  de inmediato con `NoLeaderError` (la API lo expone como `503`), y si falla
+  la petición al líder lo redescubre y reintenta hasta tres intentos; un `503`
+  con `raft: command not committed` devuelve `None` sin reintento y la API
+  responde `503`. La UI prueba las tres APIs y conserva la operación en su
+  cola local hasta que una API responde; el outbox Python mantiene el comando
+  `PENDING` y lo reenvía con el mismo `msg_id`.
 - La lectura posterior de `/v1/sync` o `/v1/kv/*` solo se acepta si hay líder
   confirmado y quórum confirmado; si el cliente consulta justo durante la
   elección, puede recibir `503` y debe reintentar o esperar. Una vez
@@ -873,6 +910,10 @@ de `applied_index` entre réplicas.
 | **9. Conclusión** | La topología `1-1-1-1-1` tolera la pérdida simultánea de dos nodos lógicos, incluido el líder, manteniendo seguridad y disponibilidad con quórum 3/5 bajo el perfil LAN emulado localmente. | La misma conclusión se sostiene bajo el perfil WAN emulado localmente, con mayor latencia y duración pero sin violaciones de líder único. |
 | **10. Incertidumbre restante** | No prueba la caída del host físico único, ni 3 réplicas caídas, ni un fallo bizantino; la etiqueta LAN es un perfil emulado con `tc netem`, no una red física; la evidencia es de una ejecución con `windows=1`; no sustituye una campaña estadística amplia ni la comparación Ray/nativo de la fase final. | Igual que LAN, más la variabilidad de red WAN simulada con `tc netem` frente a una WAN real. |
 
+En el campo 7, los valores `applied_index` 1 y 2 son índices de
+commit/aplicación registrados por el harness, y la comprobación de una sola
+entrada por `msg_id` se realiza sobre las entradas devueltas por `/sync`.
+
 ### 5.5 Fallos complementarios y límites de seguridad
 
 - **Dos APIs caídas:** las APIs no tienen estado persistente; perder dos de
@@ -887,7 +928,10 @@ de `applied_index` entre réplicas.
   escritura; `/ready` devuelve `503`, las propuestas no se confirman y las
   lecturas no se sirven como válidas por la fachada. Los datos ya confirmados
   permanecen en disco y se recuperan cuando vuelve el quórum. Es una garantía
-  de seguridad (no confirmar sin mayoría), no de disponibilidad.
+  de seguridad (no confirmar sin mayoría), no de disponibilidad. Este caso no
+  se ejecutó en T17 ni en esta entrega; el rechazo de lecturas y escrituras
+  sin quórum está cubierto por las pruebas unitarias de quórum y de la
+  fachada.
 - **Líder aislado:** no puede confirmar ni servir lecturas como válidas; la
   mayoría elige un líder en término superior. El líder antiguo no puede
   producir dos líderes en el mismo término por el voto persistente y la regla
@@ -907,15 +951,16 @@ de `applied_index` entre réplicas.
 - **Código de producción:** `server/native/`, `server/ray_app/`,
   `server/cmd/`, `pkg/`, `client/`, `ui/src/`.
 - **Pruebas unitarias y de contrato:** `server/tests/`; en la validación de
-  esta entrega pasan sin fallos las 516 pruebas `-m "not integration"` y las
-  22 pruebas `-m integration` (538 passed, 0 failed; 1 aviso de deprecación
+  esta entrega pasan sin fallos las 519 pruebas `-m "not integration"` y las
+  22 pruebas `-m integration` (541 passed, 0 failed; 1 aviso de deprecación
   de terceros; ver `docs/MIGRATION_LOG.md`).
 - **Pruebas de lectura sin quórum:** `server/tests/test_native_cluster.py`.
 - **Pruebas de placement estricto:** `server/tests/test_cluster_config.py`,
   `server/tests/test_sdcalctl.py`, `server/tests/test_multihost_validation.py`.
-- **Harness real LAN/WAN:** `deploy/validate_multihost.py` (distribución
-  `1-1-1-1-1`, escenario `two-host-loss`, perfiles `lan` y `wan`).
-- **Evidencia versionada:** `docs/evidence/two-host-loss-lan.json` y
+- **Harness local con perfiles LAN/WAN emulados:** `deploy/validate_multihost.py`
+  (distribución `1-1-1-1-1`, escenario `two-host-loss`, perfiles `lan` y `wan`
+  emulados con `tc netem` en namespaces locales).
+- **Evidencia en el repositorio:** `docs/evidence/two-host-loss-lan.json` y
   `docs/evidence/two-host-loss-wan.json`.
 - **Operación y fallos históricos:** `deploy/operations-runbook.md`,
   `deploy/manual-deployment.md`, `docs/MIGRATION_LOG.md` (T17, T19, T20).
@@ -924,5 +969,7 @@ de `applied_index` entre réplicas.
   namespaces locales con perfiles LAN/WAN emulados y las pruebas de
   quórum/placement; los datos T17 (`2-2-1` y `1-1-1-1-1`), T19 y la campaña
   T20 se conservan como resultados históricos y no se presentan como
-  ejecuciones nuevas de esta sesión. Ninguna de estas ejecuciones usó una LAN
-  o WAN física ni máquinas separadas.
+  ejecuciones nuevas de esta sesión. De T17 y T19 solo queda el registro
+  documental en `docs/MIGRATION_LOG.md` y el runbook: sus JSON brutos y el log
+  temporal de T19 no están en el repositorio ni en el entorno actual. Ninguna
+  de estas ejecuciones usó una LAN o WAN física ni máquinas separadas.

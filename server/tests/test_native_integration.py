@@ -1282,6 +1282,22 @@ def test_calendar_api_options_survive_two_replica_failures(tmp_path, monkeypatch
                     headers=alice_headers,
                 )
                 assert share.status_code == 200, share.text
+                accept_share = client.post(
+                    "/v1/commands",
+                    json=bob_command(
+                        "api-share-accept-1",
+                        "RESPOND_CALENDAR_SHARE",
+                        "alice:calendar:health",
+                        9,
+                        {
+                            "owner": "alice",
+                            "calendar": "health",
+                            "response": "ACCEPTED",
+                        },
+                    ),
+                    headers=bob_headers,
+                )
+                assert accept_share.status_code == 200, accept_share.text
                 busy = client.post(
                     "/v1/commands",
                     json=alice_command(

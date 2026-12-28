@@ -1050,7 +1050,9 @@ Branch: `main`, after PRE-T6 (`8096d55`)
 - `server/native/replica.py` protects `/propose`, `/snapshot`, `/metrics`,
   `/metrics/reset`, the new leader read endpoints `/state`, `/accounts` and
   `/sync`, and the Raft RPC endpoint `/message`. `NativeTransport` sends the
-  shared token on replica RPCs. `/health` and `/status` stay public.
+  shared token on replica RPCs. `/health` and `/status` stay public at this
+  stage of the migration (later superseded in T20, where `/status` requires
+  the internal token and only `/health` stays public).
 - `server/cmd/sdcal_replica.py` resolves the internal auth policy at startup
   and passes it to `create_replica_app`.
 - Existing native tests now state their auth policy explicitly
@@ -1062,7 +1064,7 @@ Branch: `main`, after PRE-T6 (`8096d55`)
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `SDCAL_CLUSTER_CLIENT_TIMEOUT` | `3.0` s | Facade HTTP timeout, separate from the replica transport |
-| `SDCAL_INTERNAL_TOKEN` | — | Shared secret required by internal replica endpoints (`/health` and `/status` stay public) |
+| `SDCAL_INTERNAL_TOKEN` | — | Shared secret required by internal replica endpoints (`/health` and `/status` stayed public at this stage; T20 made `/status` token-protected) |
 | `SDCAL_INTERNAL_DEV_MODE` | unset | `1`/`true`/`yes`/`on` explicitly allows an unauthenticated internal surface |
 | `SDCAL_RAFT_TRANSPORT_TIMEOUT` | `0.1` s | Replica-to-replica Raft RPC timeout (T4, unchanged) |
 
@@ -2072,7 +2074,12 @@ Branch: `main`, after T16 (`87e1960`)
 > before strict placement was enforced. Current `sdcalctl validate` and
 > `deploy/validate_multihost.py` accept only `1-1-1-1-1` for `lan`/`wan`
 > (one replica per logical host and APIs on three distinct logical hosts); see
-> T21.
+> T21. The "LAN"/"WAN" cells are **emulated profiles** applied with `tc netem`
+> and `iptables` inside local Linux network namespaces on a single physical
+> host, not a physical LAN/WAN or separate machines. The raw JSON outputs under
+> `/tmp/opencode/t17-official/` are not in the repository and are no longer
+> present in the current environment; only the recorded values in this log,
+> the runbook and the architecture report remain.
 
 ### Changes
 
@@ -2439,10 +2446,13 @@ Operations fixture (`/tmp/opencode/t19_ops.py`, work directory
   `applied_index=6 commit_index=6`, `leader=n4 term=5 alive=5/5 quorum=yes`.
 - Evidence log: `/tmp/opencode/t19-ops/evidence.log` ends cleanup `down`
   commands for all five hosts with exit 0 after printing
-  `ALL T19 OPERATIONS COMMANDS EXECUTED`.
+  `ALL T19 OPERATIONS COMMANDS EXECUTED`. That temporary log is not in the
+  repository and is no longer present in the current environment; only the
+  recorded summary in this log and in `deploy/operations-runbook.md` remains.
 
-T17 failure-model evidence included in the runbook (from
-`/tmp/opencode/t17-official/summary.json`):
+T17 failure-model evidence included in the runbook (recorded from
+`/tmp/opencode/t17-official/summary.json`; that raw file is not in the
+repository and is no longer present in the current environment):
 
 - Four full matrix cells passed: `2-2-1` LAN (`343.9 s`), `2-2-1` WAN
   (`715.9 s`), `1-1-1-1-1` LAN (`350.7 s`), `1-1-1-1-1` WAN (`717.5 s`);
@@ -2476,10 +2486,12 @@ Starlette/httpx deprecation).
   monitoring and failure model matching T17: **verified** in
   `deploy/operations-runbook.md` and its documentation tests.
 - Every documented safe command was executed once in the real Linux
-  localhost native fixture (`/tmp/opencode/t19-ops/evidence.log`); unsafe or
-  unavailable commands are explicitly listed as not executed/blocked.
+  localhost native fixture (`/tmp/opencode/t19-ops/evidence.log`, no longer
+  present; only this recorded summary remains); unsafe or unavailable commands
+  are explicitly listed as not executed/blocked.
 - T17 failure-model table matches the recorded T17 results: **verified**
-  against `/tmp/opencode/t17-official/summary.json`.
+  against the T17 summary recorded in this log (the raw
+  `/tmp/opencode/t17-official/summary.json` is no longer present).
 - **Not verified here / blocked:** Windows execution, Docker/Docker Desktop
   and compose/deploy scripts (`up.sh`, `down.sh`, `stop.sh`, `up-native.sh`,
   `test-cluster.sh`, Docker-mode `verify_cluster.py`, `--runtime docker`),
@@ -2576,7 +2588,9 @@ Branch: `main` at `4e9a040` plus uncommitted security changes
 - Full suite passed after the final documentation and build updates:
   **520 passed**, 0 failed, 0 skipped (1 third-party Starlette/httpx
   deprecation warning). `cd ui && npm run build` succeeded and `ui/dist/` was
-  rebuilt.
+  rebuilt. That 520-test count is the historical T20 baseline; the current
+  T21 delivery suite is **541 passed** (519 non-integration + 22 integration)
+  after `b0ee798` added the calendar share invitation tests.
 
 ### Not executed here
 
@@ -2589,7 +2603,7 @@ Branch: `main` at `4e9a040` plus uncommitted security changes
 ## T21 — Architecture report, strict placement, quorum-confirmed reads and two-host-loss
 
 Date: 2026-12-27 (evidence 2026-12-28 UTC)
-Branch: `main` at `ccebca0` plus uncommitted delivery changes
+Branch: `main` fast-forwarded to `b0ee798` plus uncommitted delivery changes
 
 ### Changes
 
@@ -2632,13 +2646,26 @@ Branch: `main` at `ccebca0` plus uncommitted delivery changes
   `deploy/manual-deployment.md` now state strict placement, quorum-confirmed
   reads (503 without quorum), the `two-host-loss` evidence and its
   single-physical-host limit; T17 `2-2-1` entries are marked historical.
+- **Documentation audit (2026-12-28).** After the `b0ee798` fast-forward,
+  claims were checked against the code and corrected: `lan`/`wan` are
+  explicitly emulated profiles on one host (not physical LAN/WAN or separate
+  machines); `/status` is token-protected and only `/health` is public;
+  `validate` requires generated secrets/certificates per `gen-certs` and
+  `up` waits for neither health nor lock; `propose` fails immediately without
+  a leader and retries transport/non-success replies only; quorum-confirmed
+  read endpoints and the `POST /v1/keys` route are listed; `PyYAML` is a
+  declared dependency; metrics sample lists are unbounded in memory; raw
+  T17/T19 artifacts are absent and only the recorded results remain.
 
 ### Verification
 
 - `/tmp/opencode/sdcal-venv/bin/python -m pytest -m "not integration"`:
-  **516 passed**, 22 deselected (1 third-party Starlette/httpx warning).
+  **519 passed**, 22 deselected (1 third-party Starlette/httpx warning).
 - `/tmp/opencode/sdcal-venv/bin/python -m pytest -m integration`: **22
-  passed**, 516 deselected (~3 min 56 s); total **538 passed, 0 failed**.
+  passed**, 519 deselected (~3 min 58 s); total **541 passed, 0 failed**.
+  `test_calendar_api_options_survive_two_replica_failures` was updated to
+  accept the new pending calendar-share invitation from `b0ee798` before
+  issuing `BUSY_UPDATE`.
 - Scenario commands and results are recorded in the runbook and architecture
   report; raw run directories are under
   `/tmp/opencode/evidence-two-host-loss/`.

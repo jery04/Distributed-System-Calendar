@@ -53,8 +53,8 @@ Web interface (Vite, port 5173)
 
 See [`deploy/manual-deployment.md`](deploy/manual-deployment.md) for the full
 topology, endpoint authentication, failure model, environment variables and
-timeouts. Replica `/health` and `/status` stay public on the internal network;
-all other replica endpoints require `X-SDCAL-Internal-Token` in deployment.
+timeouts. Only replica `/health` is public on the internal network; `/status`
+and all other replica endpoints require `X-SDCAL-Internal-Token` in deployment.
 
 ## 📋 Requirements
 
@@ -69,9 +69,9 @@ all other replica endpoints require `X-SDCAL-Internal-Token` in deployment.
   are available in `deploy/wheelhouse/`).
 - Available ports: `5173` and `8081`–`8083`.
 
-Backend dependencies (`fastapi`, `uvicorn`, `cryptography`; tests add `pytest`
-and `httpx`) are declared in `pyproject.toml` and installed in the Docker
-images. No Ray installation is needed anywhere.
+Backend dependencies (`fastapi`, `uvicorn`, `cryptography`, `PyYAML`; tests add
+`pytest` and `httpx`) are declared in `pyproject.toml` and installed in the
+Docker images. No Ray installation is needed anywhere.
 
 ## 🚀 Start the containers
 
@@ -186,8 +186,8 @@ and therefore deletes the deployment volumes.
   failure model, environment variables, timeouts, tests and chaos scripts.
 - [`docs/ARCHITECTURE_REPORT.md`](docs/ARCHITECTURE_REPORT.md): architecture
   report without Ray, component sheets, end-to-end operation and the
-  reproducible `two-host-loss` experiment (LAN/WAN evidence in
-  `docs/evidence/`).
+  reproducible `two-host-loss` experiment (emulated LAN/WAN profile evidence
+  in `docs/evidence/`).
 - `RAY_REMOVAL_HANDOFF.md` (local planning note, ignored by Git): section 19
   documents the final native runtime after the Ray removal.
 - [`docs/MIGRATION_LOG.md`](docs/MIGRATION_LOG.md): task-by-task migration log

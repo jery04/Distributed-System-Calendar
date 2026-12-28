@@ -74,12 +74,17 @@ INTERNAL_TOKEN_FILE=secrets/internal-token
 
 ## Preflight and starting the cluster
 
-Generate the project CA and leaf certificates on the operator host, validate
-the topology and placement, start replicas per host, and start the stateless
-APIs with `--config --api-id`. **Executed (T19)** for the initial cluster and
-for the final CA rotation:
+Create the secret files named by `cluster.yaml` (`auth_secret_file`,
+`internal_token_file`, `api_tokens_file`) first, then generate the project CA
+and leaf certificates on the operator host, validate the topology and
+placement, start replicas per host, and start the stateless APIs with
+`--config --api-id`. `validate` requires those secret files and the generated
+certificates to exist. **Executed (T19)** for the initial cluster and for the
+final CA rotation:
 
 ```bash
+# 1) Secret files named by cluster.yaml must already exist (>= 32 chars each).
+# 2) Generate certificates and validate files, counts and strict placement.
 python3 -B -m server.cmd.sdcalctl gen-certs --config cluster.yaml
 python3 -B -m server.cmd.sdcalctl validate --config cluster.yaml
 
@@ -238,9 +243,11 @@ no Raft membership change is needed. **Executed (T19)**:
 
 Warnings specific to host replacement:
 
-- A physical host failure/loss is exactly the `host-loss` failure row below;
-  replacement requires quorum on the remaining hosts, then rejoining the same
-  replica ID with empty or restored local data.
+- A physical host failure/loss follows the same quorum rule as the
+  `host-loss` failure row below (replacement requires quorum on the remaining
+  hosts, then rejoining the same replica ID with empty or restored local
+  data), but physical host failure was not executed: the tests use logical
+  hosts on one physical host.
 - Never change a replica ID or start two replicas with the same ID; the second
   process on the same DB is refused by the lock (`database is already locked`).
 - `secrets/`, `certs/` and `cluster.yaml` must match across hosts. Keep the
@@ -526,10 +533,11 @@ network loss from a dead process.
 The table below is the operational failure model from the official T17 matrix:
 four full-duration runs on Linux network namespaces with `tc netem` and
 `iptables`: `2-2-1` LAN (`343.9 s`), `2-2-1` WAN (`715.9 s`),
-`1-1-1-1-1` LAN (`350.7 s`) and `1-1-1-1-1` WAN (`717.5 s`). **The `2-2-1`
-cells are historical records**: strict placement for `lan`/`wan` now accepts
-only `1-1-1-1-1` (one replica per logical host and APIs on three distinct
-hosts). Every scenario below passed in every cell unless noted; `high-latency`
+`1-1-1-1-1` LAN (`350.7 s`) and `1-1-1-1-1` WAN (`717.5 s`). Those runs are
+**local emulated LAN/WAN profiles on one physical host**, not a physical
+LAN/WAN or separate machines. **The `2-2-1` cells are historical records**:
+strict placement for `lan`/`wan` now accepts only `1-1-1-1-1` (one replica
+per logical host and APIs on three distinct hosts). Every scenario below passed in every cell unless noted; `high-latency`
 is WAN-only and was skipped in LAN with
 `high-latency requires profile wan`. The continuous one-leader-per-term
 monitor recorded **1232 / 0**, **1821 / 0**, **1258 / 0** and **1805 / 0**
@@ -552,11 +560,14 @@ dedicated section above and the rows below).
 | Loss of quorum (3+ replicas down) | Surviving committed data remains on the disks; service resumes when enough replicas return. | No new writes can commit, `/ready` is not ready, reads return `503` (quorum not confirmed), proposals fail/retry until quorum returns. | **Not exercised by the T17 matrix** (host-loss removed at most two replicas, leaving 3/5 quorum); documented from Raft/API behavior, not re-run in T19; read rejection is covered by `server/tests/test_native_cluster.py`. |
 | Two logical hosts lost including leader (`two-host-loss`, new) | `1-1-1-1-1`: three replicas remain (quorum 3/5); a new leader is elected in term +1; a write proposed during the outage commits; after both nodes recover, state and `/sync` contain each `msg_id` exactly once and no term has two leaders. | The two lost logical hosts and their local disks are unavailable until they return; brief pause for election; WAN takes longer than LAN. | LAN (`1-1-1-1-1`): lost `host-d`/`n3` (leader t1) + `host-a`/`n0`; new leader `n4` t2; writes before/during 1/2; `one-leader-per-term` 9 sweeps / 0 violations; 9.108 s. WAN (`1-1-1-1-1`): lost `host-b`/`n1` (leader t1) + `host-a`/`n0`; new leader `n3` t2; 21 sweeps / 0 violations; 17.984 s. Both `passed`; sanitized evidence in `docs/evidence/two-host-loss-{lan,wan}.json`. **Limit:** logical nodes on one physical host. |
 
-Physical-host failure and process failure share the same rule: any loss of at
-most two replicas preserves quorum; loss of a host holding more replicas can
-remove quorum, so keep placement at one or at most two replicas per host.
-Network faults are symmetric in the model: timeouts bound requests, and healed
-partitions rejoin through normal Raft catch-up or `InstallSnapshot`.
+Physical-host failure follows the same quorum rule as process failure: any
+loss of at most two replicas preserves quorum, while losing a host that holds
+three or more replicas removes quorum. Keep strict placement at one replica per
+logical host (`1-1-1-1-1` for `lan`/`wan`; `local` keeps development
+co-location). The local evidence did not test failure of the single physical
+host that runs all logical hosts. Network faults are symmetric in the model:
+timeouts bound requests, and healed partitions rejoin through normal Raft
+catch-up or `InstallSnapshot`.
 
 ## Commands not executed in T19
 
@@ -582,7 +593,9 @@ scenario on distribution `1-1-1-1-1` in LAN and WAN; see
 ## Verification record
 
 T19 execution evidence is the operations fixture's recorded command/output log
-(`/tmp/opencode/t19-ops/evidence.log` in the implementing environment): every
+(`/tmp/opencode/t19-ops/evidence.log` in the implementing environment; that
+temporary log is not in the repository and is no longer present in the current
+environment, so only this recorded summary remains): every
 command marked **Executed (T19)** above returned exit 0, including initial
 `gen-certs`/`validate`/`up`/`status`, `/metrics`, API writes, `POST /snapshot`,
 SQLite backup and verification, replica restore, host move, rolling restart on

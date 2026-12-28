@@ -52,8 +52,8 @@ the replicas directly.
 - Node.js and npm to run the web interface.
 - Available host ports: `5173` and `8081`–`8083`.
 
-Backend dependencies are `fastapi`, `uvicorn` and `cryptography` (`pytest` and
-`httpx` for tests) from `pyproject.toml`. Ray is not required.
+Backend dependencies are `fastapi`, `uvicorn`, `cryptography` and `PyYAML`
+(`pytest` and `httpx` for tests) from `pyproject.toml`. Ray is not required.
 
 ## 🚀 Start the deployment
 
@@ -105,6 +105,12 @@ entries (`n0..n4`) and exactly 3 stateless API entries (`api-1..api-3`). Each
 entry has a logical placement `host`, a `bind` listen address and an
 independent `advertise_url`; relative paths resolve beside the YAML file.
 
+The `host` values are logical placement labels. The validation and `two-host-loss`
+evidence executed on this repository use local network namespaces and emulated
+`lan`/`wan` profiles (`tc netem`) on one physical host, not separate physical
+machines or a physical LAN/WAN; real multi-machine deployment requires
+providing the hosts and network named in `cluster.yaml` externally.
+
 Strict placement for `profile: lan` and `profile: wan`:
 
 - **one replica per logical host** (`n0..n4` on five distinct `host` values),
@@ -118,17 +124,21 @@ LAN/WAN; it remains only as recorded history. The `profile: local` development
 profile still allows several components to share one host.
 
 ```bash
-# Generate the project CA and per-replica/API certificates once.
+# 1) Create the secret files named by cluster.yaml first (auth_secret_file,
+#    internal_token_file, api_tokens_file), each at least 32 characters, and
+#    distribute cluster.yaml plus secrets to the hosts.
+
+# 2) Generate the project CA and per-replica/API certificates once.
 python3 -m server.cmd.sdcalctl gen-certs --config cluster.yaml
 
-# Check files, counts and strict placement (fails on LAN/WAN violations).
+# 3) Check files, counts and strict placement (fails on LAN/WAN violations).
 python3 -m server.cmd.sdcalctl validate --config cluster.yaml
 
-# Start only the replicas placed on one host (docker default, or native).
+# 4) Start only the replicas placed on one host (docker default, or native).
 python3 -m server.cmd.sdcalctl up --config cluster.yaml --host host-a
 python3 -m server.cmd.sdcalctl up --config cluster.yaml --host host-a --runtime native
 
-# Serve one stateless API entry from the same file (repeat API 1..3 on their hosts).
+# 5) Serve one stateless API entry from the same file (repeat API 1..3 on their hosts).
 python3 -m server.cmd.sdcald --config cluster.yaml --api-id api-1
 ```
 
@@ -138,16 +148,21 @@ auth/secret and TLS files named by the YAML (no duplicate secret environment
 variables are required). If replica URLs are `https://`, the API entry must
 have both `tls_cert_file` and `tls_key_file`: they are its client certificate
 to the replicas and its HTTPS server certificate for clients. `validate`
-enforces strict placement for `lan`/`wan` and still emits warnings for risky
-non-production layouts, and `sdcalctl status` shows leader, term, applied
-index and every replica's view.
+requires the secret files and certificates to exist, enforces strict placement
+for `lan`/`wan`, and still emits warnings for risky non-production layouts;
+`up` starts the host processes without waiting for health, and `sdcalctl
+status` shows leader, term, applied index and every replica's view.
 
-Reads (`/v1/kv/{key}`, `/v1/status`, `/v1/availability`, `/v1/conflicts`,
-`/v1/sync`, `/v1/auth/me`, `/v1/users/*`, `/v1/keys`) require a leader with
-recently confirmed quorum. The cluster facade rejects the read with
-`NoLeaderError("raft: leader has no confirmed quorum")` and the API answers
-`503` when quorum cannot be confirmed, instead of serving a potentially stale
-leader snapshot.
+Reads and state-dependent lookups (`GET /v1/kv/{key}`, `/v1/availability`,
+`/v1/conflicts`, `/v1/sync`, `POST /v1/users/validate`, `GET /v1/users/search`,
+account checks during login, and user/key validations before writes) require a
+leader with recently confirmed quorum. The cluster facade rejects the read
+with `NoLeaderError("raft: leader has no confirmed quorum")` and the API
+answers `503` when quorum cannot be confirmed, instead of serving a
+potentially stale leader snapshot. `GET /v1/auth/me` only validates the Bearer
+token, `GET /v1/status` returns the aggregated status (including
+`quorum_available`) without requiring quorum, and `/ready` returns `503`
+without quorum.
 
 The client-side list of API URLs is the list of `apis[].advertise_url` values
 in `cluster.yaml` (for example `https://api-a.example:8081`,
@@ -195,7 +210,7 @@ from the replica shared secret:
 | Endpoint | Authentication |
 | --- | --- |
 | `GET /health`, `GET /ready`, `POST /v1/auth/register`, `POST /v1/auth/login` | Public (no bearer token). Register/login and `/ready` require `SDCAL_AUTH_SECRET`; register/login are rate-limited. `/ready` also requires a leader with quorum in cluster mode. |
-| `GET /v1/auth/me`, `POST /v1/users/validate`, `POST /v1/keys`, `POST /v1/commands`, `POST /v1/command`, `GET /v1/status`, `GET /v1/kv/{key}`, `GET /v1/availability`, `GET /v1/conflicts`, `GET /v1/sync` | Require `Authorization: Bearer <token>` issued by login/register or configured through `SDCAL_API_TOKENS`. In cluster mode, read routes and `/v1/keys`/`/v1/users/validate` that consult the leader answer 503 when no confirmed-quorum leader exists. `POST /v1/keys` registers the authenticated user's Ed25519 device public key (`key_id` and hex `public_key`); once a user has a registered key, commands for that user must carry a valid signature from that key. `GET /docs`, `GET /redoc` and `GET /openapi.json` are disabled (404). |
+| `GET /v1/auth/me`, `GET /v1/users/search`, `POST /v1/users/validate`, `POST /v1/keys`, `POST /v1/commands`, `POST /v1/command`, `GET /v1/status`, `GET /v1/kv/{key}`, `GET /v1/availability`, `GET /v1/conflicts`, `GET /v1/sync` | Require `Authorization: Bearer <token>` issued by login/register or configured through `SDCAL_API_TOKENS`. In cluster mode, state-dependent lookups that consult the leader (`GET /v1/kv/{key}`, `/v1/availability`, `/v1/conflicts`, `/v1/sync`, `GET /v1/users/search`, `POST /v1/users/validate`, and checks before writes) answer 503 when no confirmed-quorum leader exists; `GET /v1/auth/me` only validates the Bearer token and `GET /v1/status` returns aggregated status (including `quorum_available`) without requiring quorum. `POST /v1/keys` registers the authenticated user's Ed25519 device public key (`key_id` and hex `public_key`); once a user has a registered key, commands for that user must carry a valid signature from that key. `GET /docs`, `GET /redoc` and `GET /openapi.json` are disabled (404). |
 
 ### Additional API hardening
 
