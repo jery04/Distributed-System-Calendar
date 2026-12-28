@@ -1,12 +1,11 @@
 import { useState } from "react";
 import type { CSSProperties } from "react";
 import { CalendarDays, Check, ChevronLeft, ChevronRight, Plus, Search, Share2, Trash2, User, Users, X } from "lucide-react";
-import type { CalendarShare, CalendarSharePermission, CustomCalendar, GroupEvent, SharedCalendarId } from "../types/protocol";
+import type { CalendarShare, CalendarShareInvitation, CalendarSharePermission, CustomCalendar, GroupEvent, SharedCalendarId } from "../types/protocol";
 import { ShareCalendarModal } from "./ShareCalendarModal";
 import { CreateCalendarModal } from "./CreateCalendarModal";
 import { formatAmPmTime } from "../lib/timeFormat";
 
-const emptyUsers: string[] = [];
 const invitationDateFormatter = new Intl.DateTimeFormat("es", {
   day: "numeric",
   month: "short"
@@ -34,6 +33,8 @@ interface Props {
   date: Date;
   events: GroupEvent[];
   pendingInvitationUids: ReadonlySet<string>;
+  calendarInvitations: CalendarShareInvitation[];
+  onRespondCalendarInvitation: (invitation: CalendarShareInvitation, response: "ACCEPTED" | "DECLINED") => Promise<void>;
   busyUsers: string[];
   availability: Record<string, "busy" | "available">;
   personalVisible: boolean;
@@ -69,6 +70,9 @@ export function Sidebar(props: Props) {
   const [shareCalendar, setShareCalendar] = useState<SharedCalendarId | null>(null);
   const [createCalendarOpen, setCreateCalendarOpen] = useState(false);
   const [deleteCalendar, setDeleteCalendar] = useState<CustomCalendar | null>(null);
+  const [selectedCalendarInvitation, setSelectedCalendarInvitation] = useState<CalendarShareInvitation | null>(null);
+  const [respondingToInvitation, setRespondingToInvitation] = useState(false);
+  const [invitationError, setInvitationError] = useState("");
   const year = props.date.getFullYear();
   const month = props.date.getMonth();
   const invitations = props.events.filter((event) => props.pendingInvitationUids.has(event.uid));
@@ -95,6 +99,19 @@ export function Sidebar(props: Props) {
     : shareCalendar === "group"
       ? "Reuniones de grupo"
       : props.customCalendars.find((calendar) => calendar.id === shareCalendar)?.name ?? "Calendario";
+  const respondToInvitation = async (response: "ACCEPTED" | "DECLINED") => {
+    if (!selectedCalendarInvitation || respondingToInvitation) return;
+    setRespondingToInvitation(true);
+    setInvitationError("");
+    try {
+      await props.onRespondCalendarInvitation(selectedCalendarInvitation, response);
+      setSelectedCalendarInvitation(null);
+    } catch (error) {
+      setInvitationError(error instanceof Error ? error.message : "No se pudo responder la invitación.");
+    } finally {
+      setRespondingToInvitation(false);
+    }
+  };
 
   const toggleUser = (user: string) => {
     props.onBusyUsers(
@@ -288,8 +305,17 @@ export function Sidebar(props: Props) {
       </section>
 
       <section className="invitations">
-        <h3><CalendarDays size={15} /> Invitaciones <b>{invitations.length}</b></h3>
-        {invitations.slice(0, 3).map((event) => (
+        <h3><CalendarDays size={15} /> Invitaciones <b>{invitations.length + props.calendarInvitations.length}</b></h3>
+        {props.calendarInvitations.slice(0, 3).map((invitation) => (
+          <button key={`${invitation.owner}:${invitation.calendar}`} onClick={() => {
+            setInvitationError("");
+            setSelectedCalendarInvitation(invitation);
+          }}>
+            <span className="invite-dot" />
+            <span><strong>Calendario compartido</strong><small>{invitation.owner} te invitó a ver su calendario</small></span>
+          </button>
+        ))}
+        {invitations.slice(0, Math.max(0, 3 - props.calendarInvitations.length)).map((event) => (
           <button key={event.uid} onClick={() => props.onSelectEvent(event)}>
             <span className="invite-dot" />
             <span><strong>{event.payload.title ?? "Reunión"}</strong><small>Pendiente de respuesta · {formatInvitationStart(event.payload.start)}</small></span>
@@ -302,9 +328,9 @@ export function Sidebar(props: Props) {
         calendarName={shareCalendarName}
         currentUser={props.currentUser}
         users={props.shareUsers}
-        initialUsers={existingShare?.users ?? emptyUsers}
+        initialUsers={[...new Set([...(existingShare?.users ?? []), ...(existingShare?.pending_users ?? [])])]}
         initialPermissions={
-          Object.fromEntries((existingShare?.users ?? []).map((item) => [
+          Object.fromEntries([...new Set([...(existingShare?.users ?? []), ...(existingShare?.pending_users ?? [])])].map((item) => [
             item,
             existingShare?.permissions?.[item]
               ?? (existingShare?.permission === "freebusy"
@@ -323,6 +349,29 @@ export function Sidebar(props: Props) {
           setShareCalendar(null);
         }}
       />
+      {selectedCalendarInvitation && (
+        <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setSelectedCalendarInvitation(null)}>
+          <section className="share-modal calendar-invitation-modal" role="dialog" aria-modal="true" aria-labelledby="calendar-invitation-title">
+            <header>
+              <div>
+                <h2 id="calendar-invitation-title">Invitación para ver un calendario</h2>
+                <small>Compartido por {selectedCalendarInvitation.owner}</small>
+              </div>
+              <button className="icon-button" aria-label="Cerrar" onClick={() => setSelectedCalendarInvitation(null)}><X size={18} /></button>
+            </header>
+            <div className="share-modal-body">
+              <p><strong>{selectedCalendarInvitation.owner}</strong> te invita a consultar su calendario. Si aceptas, podrás verlo en la sección Amigos.</p>
+              {invitationError && <p className="auth-error" role="alert">{invitationError}</p>}
+            </div>
+            <footer>
+              <button className="subtle-button" type="button" disabled={respondingToInvitation} onClick={() => void respondToInvitation("DECLINED")}>Rechazar</button>
+              <button className="primary-button" type="button" disabled={respondingToInvitation} onClick={() => void respondToInvitation("ACCEPTED")}>
+                {respondingToInvitation ? "Procesando..." : "Aceptar invitación"}
+              </button>
+            </footer>
+          </section>
+        </div>
+      )}
       <CreateCalendarModal
         open={createCalendarOpen}
         onClose={() => setCreateCalendarOpen(false)}

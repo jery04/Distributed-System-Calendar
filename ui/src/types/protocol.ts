@@ -1,6 +1,7 @@
 export type EnvelopeType =
   | "REQUEST" | "REPLY" | "COUNTER" | "DECLINECOUNTER" | "CANCEL"
-  | "CLOSE_POLL" | "REOPEN" | "REANCHOR" | "BUSY_UPDATE" | "SHARE_CALENDAR" | "EVALUATE";
+  | "CLOSE_POLL" | "REOPEN" | "REANCHOR" | "BUSY_UPDATE" | "SHARE_CALENDAR"
+  | "RESPOND_CALENDAR_SHARE" | "EVALUATE";
 
 export type PartStat = "ACCEPTED" | "DECLINED" | "TENTATIVE" | "NEEDS_ACTION" | "STALE_ACCEPTED" | "STALE_DECLINED" | "STALE_TENTATIVE" | "LATE_ACCEPTED" | "LATE_DECLINED" | "LATE_TENTATIVE";
 export type FsmState = "PROPOSED" | "CONFIRMED" | "NOT_CONFIRMED" | "EXPIRED" | "CANCELLED";
@@ -11,8 +12,15 @@ export interface CalendarShare {
   owner: string;
   calendar: SharedCalendarId;
   users: string[];
+  pending_users?: string[];
   permission?: CalendarSharePermission;
   permissions?: Record<string, CalendarSharePermission>;
+}
+
+export interface CalendarShareInvitation {
+  owner: string;
+  calendar: SharedCalendarId;
+  permission: CalendarSharePermission;
 }
 
 export interface CustomCalendar {
@@ -79,6 +87,7 @@ export interface SyncPage {
     attendance: Record<string, Record<string, string>>;
     counters: Record<string, Record<string, { proposed_start?: string; proposed_end?: string }>>;
     calendar_shares: CalendarShare[];
+    calendar_invitations?: CalendarShareInvitation[];
     applied_index: number;
   };
 }

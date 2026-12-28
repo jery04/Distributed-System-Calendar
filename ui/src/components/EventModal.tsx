@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, CalendarPlus, Check, MapPin, Plus, User, UserPlus, Users, X } from "lucide-react";
+import { AlertTriangle, CalendarPlus, Check, MapPin, Plus, Search, User, UserPlus, Users, X } from "lucide-react";
 import type { CustomCalendar, GroupEvent } from "../types/protocol";
 
 function defaultLocalTime(hourOffset: number) {
@@ -24,6 +24,7 @@ interface Props {
     excludeUid?: string
   ) => Promise<Record<string, "busy" | "available">>;
   validateParticipant: (user: string) => Promise<boolean>;
+  searchUsers: (query: string) => Promise<string[]>;
   editingEvent: GroupEvent | null;
   onClose: () => void;
   onSavePersonal: (event: { title: string; description: string; start: string; end: string; tzid: string; calendar_id?: string; visibility?: "private" | "public"; availability?: "busy" | "free"; privacy?: "private" | "public"; hide?: boolean }, existing?: GroupEvent) => void;
@@ -61,6 +62,9 @@ export function EventModal(props: Props) {
   const [participantPickerOpen, setParticipantPickerOpen] = useState(false);
   const [participantError, setParticipantError] = useState("");
   const [checkingParticipant, setCheckingParticipant] = useState(false);
+  const [registeredMatches, setRegisteredMatches] = useState<string[]>([]);
+  const [searchingParticipants, setSearchingParticipants] = useState(false);
+  const [participantSearchError, setParticipantSearchError] = useState("");
   const [checkedAvailability, setCheckedAvailability] = useState<Record<string, "busy" | "available">>({});
   const [availabilityWarning, setAvailabilityWarning] = useState("");
   const availableParticipants = Array.from(new Set(Object.keys(props.availability)))
@@ -86,9 +90,55 @@ export function EventModal(props: Props) {
     return () => { active = false; };
   }, [props.open, props.user, props.checkAvailability, props.editingEvent?.uid, props.editingEvent?.organizer, tab, participants, start, end]);
 
+  useEffect(() => {
+    if (!props.open || !participantPickerOpen) return;
+    const query = participantDraft.trim().toLowerCase();
+    if (query.length < 3) {
+      setRegisteredMatches([]);
+      setSearchingParticipants(false);
+      setParticipantSearchError("");
+      return;
+    }
+    let active = true;
+    setSearchingParticipants(true);
+    setParticipantSearchError("");
+    const timeout = window.setTimeout(() => {
+      void props.searchUsers(query)
+        .then((matches) => {
+          if (active) {
+            setRegisteredMatches(matches);
+            setSearchingParticipants(false);
+            setParticipantError(matches.length === 0
+              ? "Este usuario no existe o no está registrado."
+              : "");
+          }
+        })
+        .catch(() => {
+          if (active) {
+            setRegisteredMatches([]);
+            setSearchingParticipants(false);
+            setParticipantSearchError("No se pudieron buscar usuarios.");
+          }
+        });
+    }, 120);
+    return () => {
+      active = false;
+      window.clearTimeout(timeout);
+    };
+  }, [props.open, props.searchUsers, participantPickerOpen, participantDraft]);
+
   const conflicts = (tab === "group" ? [props.user, ...participants] : [props.user])
     .some((candidate) => checkedAvailability[candidate] === "busy");
   const invalidWindow = !title.trim() || !start || !end || new Date(start) >= new Date(end);
+  const participantQuery = participantDraft.trim().toLowerCase();
+  const availableParticipantOptions = (participantQuery.length >= 3
+    ? registeredMatches
+    : participantQuery
+      ? []
+      : availableParticipants)
+    .filter((user) => user.toLowerCase() !== props.user.toLowerCase())
+    .filter((user) => !participants.some((participant) => participant.toLowerCase() === user.toLowerCase()))
+    .filter((user) => !participantQuery || user.toLowerCase().startsWith(participantQuery));
   const canEditOwnerSettings = !props.editingEvent || props.editingEvent.organizer === props.user;
   const canChooseCustomCalendar = !props.editingEvent || props.editingEvent.organizer === props.user;
 
@@ -111,6 +161,9 @@ export function EventModal(props: Props) {
       setParticipantPickerOpen(false);
       setParticipantError("");
       setCheckingParticipant(false);
+      setRegisteredMatches([]);
+      setSearchingParticipants(false);
+      setParticipantSearchError("");
     }
   }, [props.open, props.initialMode, props.initialStart, props.initialEnd, props.editingEvent, props.customCalendars]);
 
@@ -126,7 +179,14 @@ export function EventModal(props: Props) {
       setParticipantError("Identificador de usuario no válido.");
       return;
     }
-    if (user === props.user || participants.includes(user)) return;
+    if (user === props.user) {
+      setParticipantError("No puedes añadir tu propio usuario.");
+      return;
+    }
+    if (participants.some((participant) => participant.toLowerCase() === user)) {
+      setParticipantDraft("");
+      return;
+    }
     setCheckingParticipant(true);
     setParticipantError("");
     try {
@@ -137,6 +197,7 @@ export function EventModal(props: Props) {
       setParticipants((current) => current.includes(user) ? current : [...current, user]);
       setParticipantDraft("");
       setParticipantPickerOpen(false);
+      setRegisteredMatches([]);
     } catch (error) {
       const reason = error instanceof Error ? error.message : "Error desconocido";
       setParticipantError(`No se pudo verificar el usuario: ${reason}`);
@@ -246,42 +307,53 @@ export function EventModal(props: Props) {
                       </button>
                     </span>
                   ))}
-                  <button type="button" className="add-participants-button" onClick={() => setParticipantPickerOpen((open) => !open)}>
+                  <button
+                    type="button"
+                    className="add-participants-button"
+                    aria-expanded={participantPickerOpen}
+                    aria-controls="participant-options"
+                    onClick={() => setParticipantPickerOpen((open) => !open)}
+                  >
                     {participantPickerOpen ? <Plus size={15} /> : <UserPlus size={15} />}
                     Añadir participantes
                   </button>
                 </div>
                 {participantPickerOpen && (
-                  <div className="participant-options">
+                  <div className="participant-options" id="participant-options">
                     <div className="participant-add">
-                      <input
-                        aria-label="Identificador del participante"
-                        value={participantDraft}
-                        onChange={(event) => {
-                          setParticipantDraft(event.target.value);
-                          setParticipantError("");
-                        }}
-                        disabled={checkingParticipant}
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter") {
-                            event.preventDefault();
-                            addParticipant();
-                          }
-                        }}
-                        placeholder="Usuario"
-                      />
-                      <button type="button" onClick={() => void addParticipant()} disabled={checkingParticipant}>Añadir</button>
+                      <div className="participant-search">
+                        <Search size={14} aria-hidden="true" />
+                        <input
+                          aria-label="Buscar usuarios participantes"
+                          value={participantDraft}
+                          onChange={(event) => {
+                            setParticipantDraft(event.target.value);
+                            setParticipantError("");
+                            setParticipantSearchError("");
+                          }}
+                          disabled={checkingParticipant}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                              event.preventDefault();
+                              addParticipant();
+                            }
+                          }}
+                          placeholder="Buscar usuario"
+                          autoComplete="off"
+                        />
+                      </div>
                     </div>
                     {participantError && <span className="auth-error" role="alert">{participantError}</span>}
-                    {availableParticipants
-                      .filter((user) => !participants.includes(user))
-                      .filter((user) => {
-                        const draft = participantDraft.trim().toLocaleLowerCase();
-                        return !draft || user.toLocaleLowerCase().startsWith(draft);
-                      })
-                      .map((user) => (
-                      <button type="button" key={user} disabled={checkingParticipant} onClick={() => void addParticipant(user)}>{user}</button>
+                    {participantSearchError && <span className="auth-error" role="alert">{participantSearchError}</span>}
+                    {searchingParticipants && <span className="participant-search-status" role="status">Buscando usuarios...</span>}
+                    {availableParticipantOptions.map((user) => (
+                      <button className="participant-option" type="button" key={user} disabled={checkingParticipant} onClick={() => void addParticipant(user)}>
+                        <UserPlus size={14} /> {user}
+                      </button>
                     ))}
+                    {participantQuery.length > 0 && participantQuery.length < 3 && (
+                      <span className="participant-search-status" role="status">Escribe al menos 3 caracteres.</span>
+                    )}
                   </div>
                 )}
               </div>

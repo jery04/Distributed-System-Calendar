@@ -25,6 +25,22 @@ def request(msg_id="01J00000000000000000000000", sequence=1, sender="alice", uid
     }
 
 
+def accept_calendar_share(fsm, owner, calendar, recipient):
+    """Accept an invitation in tests that exercise post-acceptance access."""
+    command = request(
+        msg_id=f"response:{owner}:{calendar}:{recipient}",
+        sender=recipient,
+        uid=f"{owner}:calendar:{calendar}",
+    )
+    command["type"] = "RESPOND_CALENDAR_SHARE"
+    command["payload"] = {
+        "owner": owner,
+        "calendar": calendar,
+        "response": "ACCEPTED",
+    }
+    assert fsm.apply(command)["code"] == 200
+
+
 def test_request_and_snapshot_replay():
     """Verify that request and snapshot replay."""
     fsm = CalendarFSM()
@@ -356,6 +372,7 @@ def test_personal_privacy_controls_freebusy_without_hiding_organizer_conflicts()
         "permission": "freebusy",
     }
     assert fsm.apply(share)["code"] == 200
+    accept_calendar_share(fsm, "alice", "personal", "bob")
 
     external_result = fsm.availability(
         ["alice"], "2026-11-21T10:00:00Z", "2026-11-21T11:00:00Z", "bob"
@@ -440,6 +457,7 @@ def test_hidden_private_event_with_details_share_is_rendered_normally():
         "permission": "details",
     }
     assert fsm.apply(share)["code"] == 200
+    accept_calendar_share(fsm, "alice", "personal", "bob")
 
     event = request(
         msg_id="01J00000000000000000000054",
@@ -473,6 +491,7 @@ def test_calendar_share_controls_private_visibility_and_edit_access():
         "permission": "details",
     }
     assert fsm.apply(share)["code"] == 200
+    accept_calendar_share(fsm, "alice", "personal", "bob")
 
     event = request(msg_id="01J00000000000000000000036")
     event["payload"] = {
@@ -544,6 +563,8 @@ def test_calendar_share_removes_recipient_access():
         "permissions": {"bob": "edit", "patricia": "details"},
     }
     assert fsm.apply(share)["code"] == 200
+    accept_calendar_share(fsm, "alice", "personal", "bob")
+    accept_calendar_share(fsm, "alice", "personal", "patricia")
 
     share["msg_id"] = "01J00000000000000000000037"
     share["payload"] = {
@@ -557,6 +578,75 @@ def test_calendar_share_removes_recipient_access():
     patricia_share = fsm.sync_for("patricia")["snapshot"]["calendar_shares"]
     assert all(share["calendar"] != "personal" for share in bob_share)
     assert any(share["calendar"] == "personal" for share in patricia_share)
+
+
+def test_calendar_share_requires_recipient_acceptance():
+    fsm = CalendarFSM()
+    share = request()
+    share["type"] = "SHARE_CALENDAR"
+    share["uid"] = "alice:calendar:personal"
+    share["payload"] = {
+        "calendar": "personal",
+        "users": ["bob", "carol"],
+        "permissions": {"bob": "details", "carol": "edit"},
+    }
+    assert fsm.apply(share)["code"] == 200
+
+    event = request(msg_id="01J00000000000000000000190", uid="alice:private-calendar-event")
+    event["payload"] = {
+        "kind": "personal",
+        "title": "Evento privado",
+        "start": "2026-12-24T10:00:00Z",
+        "end": "2026-12-24T11:00:00Z",
+        "visibility": "private",
+    }
+    assert fsm.apply(event)["code"] == 200
+
+    alice_snapshot = fsm.sync_for("alice")["snapshot"]
+    bob_snapshot = fsm.sync_for("bob")["snapshot"]
+    assert alice_snapshot["calendar_shares"][0]["users"] == []
+    assert alice_snapshot["calendar_shares"][0]["pending_users"] == ["bob", "carol"]
+    assert bob_snapshot["calendar_shares"] == []
+    assert event["uid"] not in bob_snapshot["events"]
+    assert bob_snapshot["calendar_invitations"] == [
+        {"owner": "alice", "calendar": "personal", "permission": "details"}
+    ]
+
+    unauthorized = request(
+        msg_id="response:alice:personal:mallory",
+        sender="mallory",
+        uid="alice:calendar:personal",
+    )
+    unauthorized["type"] = "RESPOND_CALENDAR_SHARE"
+    unauthorized["payload"] = {
+        "owner": "alice",
+        "calendar": "personal",
+        "response": "ACCEPTED",
+    }
+    assert fsm.apply(unauthorized)["code"] == 409
+
+    accept_calendar_share(fsm, "alice", "personal", "bob")
+    bob_snapshot = fsm.sync_for("bob")["snapshot"]
+    assert bob_snapshot["calendar_invitations"] == []
+    assert bob_snapshot["calendar_shares"][0]["users"] == ["bob"]
+    assert event["uid"] in bob_snapshot["events"]
+    assert fsm.sync_for("alice")["snapshot"]["calendar_shares"][0]["users"] == ["bob"]
+    assert fsm.sync_for("alice")["snapshot"]["calendar_shares"][0]["pending_users"] == ["carol"]
+
+    decline = request(
+        msg_id="response:alice:personal:carol",
+        sender="carol",
+        uid="alice:calendar:personal",
+    )
+    decline["type"] = "RESPOND_CALENDAR_SHARE"
+    decline["payload"] = {
+        "owner": "alice",
+        "calendar": "personal",
+        "response": "DECLINED",
+    }
+    assert fsm.apply(decline)["code"] == 200
+    assert fsm.sync_for("carol")["snapshot"]["calendar_invitations"] == []
+    assert fsm.sync_for("alice")["snapshot"]["calendar_shares"][0].get("pending_users", []) == []
 
 
 def test_calendar_share_supports_per_user_permissions():
@@ -574,6 +664,8 @@ def test_calendar_share_supports_per_user_permissions():
         },
     }
     assert fsm.apply(share)["code"] == 200
+    accept_calendar_share(fsm, "alice", "personal", "bob")
+    accept_calendar_share(fsm, "alice", "personal", "patricia")
 
     event = request(msg_id="01J00000000000000000000036")
     event["payload"] = {
@@ -629,6 +721,7 @@ def test_custom_calendar_share_controls_event_visibility_and_edit_access():
         "permission": "details",
     }
     assert fsm.apply(share)["code"] == 200
+    accept_calendar_share(fsm, "alice", custom_calendar_id, "bob")
 
     shared_event = request(
         msg_id="01J00000000000000000000040",
@@ -701,6 +794,7 @@ def test_default_calendar_share_exposes_events_placed_in_custom_calendar():
         "permission": "details",
     }
     assert fsm.apply(share)["code"] == 200
+    accept_calendar_share(fsm, "alice", "personal", "bob")
 
     custom_event = request(
         msg_id="01J00000000000000000000046",
@@ -750,6 +844,7 @@ def test_freebusy_share_only_counts_events_in_the_shared_calendar():
         "permission": "freebusy",
     }
     assert fsm.apply(share)["code"] == 200
+    accept_calendar_share(fsm, "bob", "health", "alice")
 
     for msg_id, uid, calendar_id, start, end, availability in (
         (
@@ -817,6 +912,7 @@ def test_freebusy_custom_calendar_share_exposes_manual_busy_windows():
         "permission": "freebusy",
     }
     assert fsm.apply(share)["code"] == 200
+    accept_calendar_share(fsm, "bob", "health", "alice")
 
     update = request(msg_id="01J00000000000000000000099", sender="bob")
     update["type"] = "BUSY_UPDATE"
@@ -865,6 +961,7 @@ def test_availability_only_reports_users_who_shared_their_calendar():
         "permission": "details",
     }
     assert fsm.apply(share)["code"] == 200
+    accept_calendar_share(fsm, "carol", "work", "alice")
 
     result = fsm.availability(["alice", "bob", "carol"], None, None, "alice")
 
@@ -1339,6 +1436,7 @@ def test_public_event_is_visible_to_other_users_in_sync():
         "permission": "details",
     }
     assert fsm.apply(share)["code"] == 200
+    accept_calendar_share(fsm, "alice", "personal", "bob")
     event = request(msg_id="01J00000000000000000000018")
     event["payload"] = {
         "title": "Public",
@@ -1364,6 +1462,7 @@ def test_public_event_description_is_shared_but_owner_settings_are_redacted():
         "permission": "details",
     }
     assert fsm.apply(share)["code"] == 200
+    accept_calendar_share(fsm, "alice", "personal", "bob")
 
     event = request(msg_id="01J00000000000000000000053")
     event["payload"] = {
@@ -1407,6 +1506,7 @@ def test_shared_editor_cannot_change_owner_only_event_settings():
         "permission": "edit",
     }
     assert fsm.apply(share)["code"] == 200
+    accept_calendar_share(fsm, "alice", "personal", "bob")
 
     event = request(msg_id="01J00000000000000000000037")
     event["payload"] = {
@@ -1863,4 +1963,89 @@ def test_event_update_reopens_group_and_resets_previous_acceptances():
     event = fsm.events[proposal["uid"]]
     assert event["state"] == "PROPOSED"
     assert event["visibility"] == "public"
+    assert fsm.attendance[proposal["uid"]] == {}
+
+
+def test_non_time_event_updates_preserve_group_confirmation():
+    fsm = CalendarFSM()
+    proposal = request()
+    proposal["payload"] = {
+        "kind": "group",
+        "title": "Planificación",
+        "start": "2026-11-21T10:00:00Z",
+        "end": "2026-11-21T11:00:00Z",
+        "participants": ["bob"],
+    }
+    fsm.apply(proposal)
+
+    reply = request(
+        msg_id="01J00000000000000000000026",
+        sender="bob",
+        uid=proposal["uid"],
+    )
+    reply["type"] = "REPLY"
+    reply["payload"] = {"partstat": "ACCEPTED"}
+    fsm.apply(reply)
+    assert fsm.events[proposal["uid"]]["state"] == "CONFIRMED"
+
+    update = request(
+        msg_id="01J00000000000000000000027",
+        sequence=2,
+        uid=proposal["uid"],
+    )
+    update["payload"] = {
+        "kind": "group",
+        "title": "Planificación actualizada",
+        "description": "Agenda revisada",
+        "location": "Sala Atlas",
+        "calendar_id": "work",
+        "start": "2026-11-21T10:00:00.000Z",
+        "end": "2026-11-21T11:00:00.000Z",
+        "participants": ["bob"],
+    }
+
+    result = fsm.apply(update)
+
+    assert result["code"] == 200
+    assert result["result"]["state"] == "CONFIRMED"
+    assert fsm.attendance[proposal["uid"]] == {"bob": "ACCEPTED"}
+
+
+def test_adding_participant_reopens_confirmed_group():
+    fsm = CalendarFSM()
+    proposal = request()
+    proposal["payload"] = {
+        "kind": "group",
+        "start": "2026-11-21T10:00:00Z",
+        "end": "2026-11-21T11:00:00Z",
+        "participants": ["bob"],
+    }
+    fsm.apply(proposal)
+
+    reply = request(
+        msg_id="01J00000000000000000000028",
+        sender="bob",
+        uid=proposal["uid"],
+    )
+    reply["type"] = "REPLY"
+    reply["payload"] = {"partstat": "ACCEPTED"}
+    fsm.apply(reply)
+    assert fsm.events[proposal["uid"]]["state"] == "CONFIRMED"
+
+    update = request(
+        msg_id="01J00000000000000000000029",
+        sequence=2,
+        uid=proposal["uid"],
+    )
+    update["payload"] = {
+        "kind": "group",
+        "start": "2026-11-21T10:00:00Z",
+        "end": "2026-11-21T11:00:00Z",
+        "participants": ["bob", "carol"],
+    }
+
+    result = fsm.apply(update)
+
+    assert result["code"] == 200
+    assert result["result"]["state"] == "PROPOSED"
     assert fsm.attendance[proposal["uid"]] == {}

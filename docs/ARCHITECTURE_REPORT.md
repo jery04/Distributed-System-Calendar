@@ -163,8 +163,9 @@ configuración del harness; el host físico sigue siendo uno.
 1. **Escritura:** la API autentica el Bearer, valida identidad del remitente,
    comprueba la firma Ed25519 si procede y construye/recibe el comando. Para
    `REQUEST` de grupo y `SHARE_CALENDAR` valida además que los usuarios
-   referenciados existan consultando el snapshot de cuentas. Después llama a
-   `cluster.propose(command)`.
+   referenciados existan consultando el snapshot de cuentas.
+   `RESPOND_CALENDAR_SHARE` solo acepta una invitación pendiente del remitente.
+   Después llama a `cluster.propose(command)`.
 2. **Descubrimiento del líder:** `NativeRaftCluster.propose()` obtiene el líder
    mediante dos barridos consecutivos de `/status`; exige coincidencia de
    líder y término y que ninguna réplica reporte un término mayor. Si no hay

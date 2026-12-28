@@ -426,8 +426,23 @@ button { cursor: pointer; }
   padding: 0 10px;
   margin: 0;
   font-size: 11px;
+  cursor: pointer;
+  transition: background-color .18s ease, border-color .18s ease, color .18s ease, transform .18s ease, box-shadow .18s ease;
 }
 :root[data-theme="light"] .participant-picker .add-participants-button { border-color: #dde3ea; }
+.participant-picker .add-participants-button:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  color: var(--accent);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(0,0,0,.14);
+}
+.participant-picker .add-participants-button:active { transform: translateY(0); box-shadow: none; }
+.participant-picker .add-participants-button:focus-visible,
+.participant-options .participant-option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .participant-options {
   position: absolute;
   left: 0;
@@ -453,6 +468,16 @@ button { cursor: pointer; }
   padding: 0 10px;
 }
 .participant-options button:hover { background: var(--hover); }
+.participant-options .participant-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transition: background-color .15s ease, color .15s ease;
+}
+.participant-options .participant-option:hover { color: var(--accent); }
+.participant-options .participant-option:disabled { opacity: .55; cursor: not-allowed; }
+.participant-search-status { padding: 7px 9px; color: var(--muted); font-size: 11px; }
+.participant-options .auth-error { display: block; margin: 4px 8px; }
 .primary-button:disabled { opacity: .45; cursor: not-allowed; }
 
 .calendar-grid .hour-cell { cursor: crosshair; }
@@ -586,9 +611,31 @@ button { cursor: pointer; }
 .auth-error { margin: 14px 0 0; color: #f28b82; font-size: 12px; }
 .auth-loading { color: var(--muted); font-size: 13px; }
 .participant-options { width: 260px; }
-.participant-add { display: flex; gap: 5px; padding: 4px; }
-.participant-add input { min-width: 0; width: 100%; height: 32px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); color: var(--text); padding: 0 8px; }
-.participant-add button { flex: 0 0 auto; padding: 0 8px; background: var(--accent); color: var(--accent-text); }
+.participant-add { display: flex; align-items: center; padding: 4px; }
+.participant-search {
+  min-width: 0;
+  width: 100%;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.participant-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent); }
+.participant-add .participant-search input {
+  min-width: 0;
+  width: 100%;
+  height: 30px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  padding: 0;
+}
 .calendar-layers-heading {
   min-height: 28px;
   margin-bottom: 3px;
@@ -933,6 +980,13 @@ button { cursor: pointer; }
   gap: 8px;
   padding: 0 18px;
 }
+.calendar-invitation-modal .share-modal-body > p {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.calendar-invitation-modal .share-modal-body > .auth-error { color: #f28b82; }
 
 @media (max-width:1200px) {
   .topbar {grid-template-columns:220px 1fr auto}

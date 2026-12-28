@@ -11,7 +11,8 @@ from .canonical import canonical_bytes
 
 VALID_TYPES = {
     "REQUEST", "REPLY", "COUNTER", "DECLINECOUNTER", "CANCEL",
-    "CLOSE_POLL", "REOPEN", "REANCHOR", "BUSY_UPDATE", "SHARE_CALENDAR", "EVALUATE",
+    "CLOSE_POLL", "REOPEN", "REANCHOR", "BUSY_UPDATE", "SHARE_CALENDAR",
+    "RESPOND_CALENDAR_SHARE", "EVALUATE",
 }
 
 # Identity used by the leader ticker for internal expiration commands. Clients

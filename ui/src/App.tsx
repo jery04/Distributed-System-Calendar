@@ -4,7 +4,7 @@ import { Sidebar } from "./components/Sidebar";
 import { CalendarGrid } from "./components/CalendarGrid";
 import { EventModal } from "./components/EventModal";
 import { AuthScreen } from "./components/AuthScreen";
-import type { CalendarShare, CalendarSharePermission, CustomCalendar, MaskedSharedEvent, SharedCalendarId } from "./types/protocol";
+import type { CalendarShare, CalendarShareInvitation, CalendarSharePermission, CustomCalendar, MaskedSharedEvent, SharedCalendarId } from "./types/protocol";
 import { EventDetailModal } from "./components/EventDetailModal";
 import { DistributedInspector } from "./components/DistributedInspector";
 import { ulid } from "./lib/canonical";
@@ -78,11 +78,16 @@ function isStoredShare(value: unknown): value is CalendarShare {
       permission === "freebusy" || permission === "details" || permission === "edit"
     )
   );
+  const validPendingUsers = share.pending_users === undefined || (
+    Array.isArray(share.pending_users)
+    && share.pending_users.every((candidate) => typeof candidate === "string")
+  );
   return (
     typeof share.owner === "string" &&
     typeof share.calendar === "string" &&
     Array.isArray(share.users) &&
     share.users.every((candidate) => typeof candidate === "string") &&
+    validPendingUsers &&
     validPermissions &&
     (share.permission === undefined ||
       share.permission === "freebusy" ||
@@ -213,6 +218,7 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
   const [availabilityMap, setAvailabilityMap] = useState<Record<string, "busy" | "available">>({});
   const [events, setEvents] = useState<GroupEvent[]>(() => loadStoredEvents(user));
   const [calendarShares, setCalendarShares] = useState<CalendarShare[]>(() => loadStoredShares(user));
+  const [calendarInvitations, setCalendarInvitations] = useState<CalendarShareInvitation[]>([]);
   const [customCalendars, setCustomCalendars] = useState<CustomCalendar[]>(() => loadCustomCalendars(user));
   const [outbox, setOutbox] = useState(getOutbox());
   const [cursor, setCursor] = useState(() => getCursor(deployment, user));
@@ -424,13 +430,24 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
       recipient,
       permissions[recipient] ?? "details"
     ]));
+    const existing = calendarShares.find((share) => share.owner === user && share.calendar === calendar);
+    const acceptedUsers = (existing?.users ?? []).filter((recipient) => users.includes(recipient));
+    const updatedShare: CalendarShare | null = users.length
+      ? {
+          owner: user,
+          calendar,
+          users: acceptedUsers,
+          pending_users: users.filter((recipient) => !acceptedUsers.includes(recipient)),
+          permissions: normalizedPermissions
+        }
+      : null;
     localStorage.setItem(
       `${SHARES_KEY}:${user}`,
       JSON.stringify(
-        users.length
+        updatedShare
           ? [
               ...calendarShares.filter((share) => share.owner !== user || share.calendar !== calendar),
-              { owner: user, calendar, users, permissions: normalizedPermissions }
+              updatedShare
             ]
           : calendarShares.filter((share) => share.owner !== user || share.calendar !== calendar)
       )
@@ -439,8 +456,8 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
       const withoutCurrent = current.filter(
         (share) => share.owner !== user || share.calendar !== calendar
       );
-      return users.length
-        ? [...withoutCurrent, { owner: user, calendar, users, permissions: normalizedPermissions }]
+      return updatedShare
+        ? [...withoutCurrent, updatedShare]
         : withoutCurrent;
     });
     const envelope = await buildEnvelope("SHARE_CALENDAR", `${user}:calendar:${calendar}`, 1, {
@@ -628,6 +645,10 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
               : "details");
           return result;
         }, {});
+        const existing = reconciledShares.find(
+          (share) => share.owner === envelope.sender_id && share.calendar === calendar
+        );
+        const acceptedUsers = (existing?.users ?? []).filter((recipient) => users.includes(recipient));
         const withoutCurrent = reconciledShares.filter(
           (share) => share.owner !== envelope.sender_id || share.calendar !== calendar
         );
@@ -635,7 +656,8 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
           withoutCurrent.push({
             owner: envelope.sender_id,
             calendar,
-            users,
+            users: acceptedUsers,
+            pending_users: users.filter((recipient) => !acceptedUsers.includes(recipient)),
             permissions: resolvedPermissions
           });
         }
@@ -643,8 +665,9 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
       }
       const normalizedShares = reconciledShares.map((share) => {
         if (!share.permissions) return share;
+        const recipients = [...share.users, ...(share.pending_users ?? [])];
         const permissions = Object.fromEntries(
-          share.users
+          recipients
             .filter((recipient) => share.permissions?.[recipient])
             .map((recipient) => [recipient, share.permissions![recipient]])
         );
@@ -685,6 +708,7 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
       setAttendance(serverAttendance);
       setCounters(serverCounters);
       setCalendarShares(normalizedShares);
+      setCalendarInvitations(snapshotPage.snapshot?.calendar_invitations ?? []);
       for (const { envelope } of pendingItems.filter(({ envelope }) => envelope.type === "REPLY")) {
         const partstat = String(envelope.payload.partstat ?? "");
         setAttendance((current) => ({
@@ -800,13 +824,19 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
       confirmation_rule: value.rule,
       quorum: value.quorum
     });
+    const participants = value.participants.map((participant) => participant.user_id);
+    const reopensGroup = Boolean(existing && existing.kind === "group" && (
+      new Date(existing.payload.start ?? "").getTime() !== new Date(value.start).getTime()
+      || new Date(existing.payload.end ?? "").getTime() !== new Date(value.end).getTime()
+      || participants.some((participant) => !existing.participants.includes(participant))
+    ));
     const event: GroupEvent = {
       uid,
       sequence,
-      state: "PROPOSED",
+      state: existing && !reopensGroup ? existing.state : "PROPOSED",
       organizer: existing?.organizer ?? user,
       kind: "group",
-      participants: value.participants.map((participant) => participant.user_id),
+      participants,
       payload: {
         title: value.title,
         description: value.description,
@@ -821,7 +851,7 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
     setEvents((current) => existing
       ? current.map((item) => item.uid === uid ? event : item)
       : [...current, event]);
-    if (existing) {
+    if (existing && reopensGroup) {
       setCounters((current) => {
         const next = { ...current };
         delete next[uid];
@@ -847,6 +877,19 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
       ...current,
       [currentDetailEvent.uid]: { ...current[currentDetailEvent.uid], [user]: partstat }
     }));
+    await queueEnvelope(envelope);
+  };
+
+  const respondToCalendarInvitation = async (
+    invitation: CalendarShareInvitation,
+    response: "ACCEPTED" | "DECLINED"
+  ) => {
+    const envelope = await buildEnvelope(
+      "RESPOND_CALENDAR_SHARE",
+      `${invitation.owner}:calendar:${invitation.calendar}`,
+      1,
+      { owner: invitation.owner, calendar: invitation.calendar, response }
+    );
     await queueEnvelope(envelope);
   };
 
@@ -927,7 +970,7 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
         onTheme={() => setTheme((current) => current === "dark" ? "light" : "dark")}
       />
       <div className="workspace">
-        <Sidebar date={date} events={accessibleEvents} pendingInvitationUids={pendingInvitationUids} busyUsers={selectedFriendUsers} availability={availabilityMap}
+        <Sidebar date={date} events={accessibleEvents} pendingInvitationUids={pendingInvitationUids} calendarInvitations={calendarInvitations} onRespondCalendarInvitation={respondToCalendarInvitation} busyUsers={selectedFriendUsers} availability={availabilityMap}
           personalVisible={personalVisible} groupVisible={groupVisible}
           onPersonalVisible={setPersonalVisible} onGroupVisible={setGroupVisible}
           onBusyUsers={setBusyUsers}
@@ -975,7 +1018,7 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
       </div>
       <DistributedInspector open={inspectorOpen} outbox={outbox} entries={entries} cursor={cursor}
         onToggle={() => setInspectorOpen((open) => !open)} />
-      <EventModal open={createOpen} initialMode={createMode} initialStart={createRange?.start} initialEnd={createRange?.end} user={user} customCalendars={customCalendars} availability={availabilityMap} checkAvailability={checkAvailability} validateParticipant={checkParticipant} editingEvent={editingEvent}
+      <EventModal open={createOpen} initialMode={createMode} initialStart={createRange?.start} initialEnd={createRange?.end} user={user} customCalendars={customCalendars} availability={availabilityMap} checkAvailability={checkAvailability} validateParticipant={checkParticipant} searchUsers={searchRegisteredUsers} editingEvent={editingEvent}
         onClose={() => { setCreateOpen(false); setEditingEvent(null); }} onSavePersonal={savePersonal} onSaveGroup={saveGroup} />
       <EventDetailModal event={currentDetailEvent} attendance={currentDetailEvent ? attendance[currentDetailEvent.uid] ?? {} : {}}
         counters={currentDetailEvent ? counters[currentDetailEvent.uid] ?? {} : {}}

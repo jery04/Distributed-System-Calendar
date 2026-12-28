@@ -294,6 +294,8 @@ class CalendarFSM:
             result = self._busy_update(envelope)
         elif envelope.type == "SHARE_CALENDAR":
             result = self._share_calendar(envelope)
+        elif envelope.type == "RESPOND_CALENDAR_SHARE":
+            result = self._respond_calendar_share(envelope)
         elif envelope.type == "EVALUATE":
             result = self._evaluate(envelope)
         else:
@@ -530,16 +532,30 @@ class CalendarFSM:
         if self._has_conflict(envelope.sender_id, payload, exclude_uid=uid):
             return {"code": 409, "reason": "organizer_schedule_conflict"}
 
+        reopens_group = existing["kind"] == "group" and (
+            self._parse_datetime(payload.get("start"))
+            != self._parse_datetime(existing["payload"].get("start"))
+            or self._parse_datetime(payload.get("end"))
+            != self._parse_datetime(existing["payload"].get("end"))
+            or any(user not in existing["participants"] for user in participants)
+        )
         existing["sequence"] = envelope.sequence
         existing["payload"] = payload
         existing["visibility"] = payload["visibility"]
         existing["participants"] = participants
-        self.counters.pop(uid, None)
-        if existing["kind"] == "group":
+        if reopens_group:
+            self.counters.pop(uid, None)
             self.attendance[uid] = {}
             existing["state"] = "PROPOSED"
-        else:
+        elif existing["kind"] != "group":
+            self.counters.pop(uid, None)
             existing["state"] = "CONFIRMED"
+        else:
+            self.attendance[uid] = {
+                user: response
+                for user, response in self.attendance.get(uid, {}).items()
+                if user in participants
+            }
         return {"ok": True, "uid": uid, "state": existing["state"]}
 
     def _reply(self, envelope: Envelope) -> Dict[str, Any]:
@@ -842,7 +858,7 @@ class CalendarFSM:
         return {"ok": True, "pub_seq": pub_seq}
 
     def _share_calendar(self, envelope: Envelope) -> Dict[str, Any]:
-        """Create or update calendar sharing permissions."""
+        """Create or update calendar sharing invitations and permissions."""
         calendar = envelope.payload.get("calendar")
         users = envelope.payload.get("users")
         permission = envelope.payload.get("permission")
@@ -886,18 +902,56 @@ class CalendarFSM:
             if not owner_shares:
                 self.calendar_shares.pop(envelope.sender_id, None)
         else:
+            existing = owner_shares.get(calendar, {})
+            accepted = [
+                user for user in existing.get("users", [])
+                if user in recipients
+            ]
+            pending = [
+                user for user in recipients
+                if user not in accepted
+            ]
             owner_shares[calendar] = {
-                "users": recipients,
+                "users": accepted,
+                "pending_users": pending,
                 "permission": permission if permission in ("freebusy", "details", "edit") else "details",
-                **({"permissions": copy.deepcopy(permissions)} if permissions is not None else {}),
+                "permissions": copy.deepcopy(permissions) if permissions is not None else {
+                    user: permission for user in recipients
+                },
             }
         return {
             "ok": True,
             "owner": envelope.sender_id,
             "calendar": calendar,
-            "users": recipients,
+            "users": owner_shares.get(calendar, {}).get("users", []),
+            "pending_users": owner_shares.get(calendar, {}).get("pending_users", []),
             "permission": permission,
         }
+
+    def _respond_calendar_share(self, envelope: Envelope) -> Dict[str, Any]:
+        owner = envelope.payload.get("owner")
+        calendar = envelope.payload.get("calendar")
+        response = envelope.payload.get("response")
+        if not isinstance(owner, str) or not owner.strip():
+            return {"code": 422, "reason": "invalid_share_owner"}
+        if not isinstance(calendar, str) or not calendar.strip():
+            return {"code": 422, "reason": "invalid_calendar"}
+        if response not in ("ACCEPTED", "DECLINED"):
+            return {"code": 422, "reason": "invalid_share_response"}
+        share = self.calendar_shares.get(owner, {}).get(calendar)
+        if not share or envelope.sender_id not in share.get("pending_users", []):
+            return {"code": 409, "reason": "share_invitation_not_pending"}
+        share["pending_users"].remove(envelope.sender_id)
+        if response == "ACCEPTED":
+            share.setdefault("users", []).append(envelope.sender_id)
+        else:
+            share.get("permissions", {}).pop(envelope.sender_id, None)
+        if not share.get("users") and not share.get("pending_users"):
+            owner_shares = self.calendar_shares.get(owner, {})
+            owner_shares.pop(calendar, None)
+            if not owner_shares:
+                self.calendar_shares.pop(owner, None)
+        return {"ok": True, "owner": owner, "calendar": calendar, "response": response}
 
     def availability(
         self,
@@ -1094,6 +1148,7 @@ class CalendarFSM:
                 for uid in visible_uids
             },
             "calendar_shares": self._shares_for(user_id),
+            "calendar_invitations": self._calendar_invitations_for(user_id),
             "counters": {
                 uid: copy.deepcopy(self.counters.get(uid, {}))
                 for uid in visible_uids
@@ -1387,6 +1442,11 @@ class CalendarFSM:
                 ),
                 "permission": share["permission"],
                 **(
+                    {"pending_users": copy.deepcopy(share.get("pending_users", []))}
+                    if owner == user_id and share.get("pending_users")
+                    else {}
+                ),
+                **(
                     {"permissions": copy.deepcopy(share["permissions"])}
                     if isinstance(share.get("permissions"), dict)
                     else {}
@@ -1395,6 +1455,20 @@ class CalendarFSM:
             for owner, calendars in self.calendar_shares.items()
             for calendar, share in calendars.items()
             if owner == user_id or user_id in share["users"]
+        ]
+
+    def _calendar_invitations_for(self, user_id: str) -> List[Dict[str, Any]]:
+        return [
+            {
+                "owner": owner,
+                "calendar": calendar,
+                "permission": share.get("permissions", {}).get(
+                    user_id, share.get("permission", "details")
+                ),
+            }
+            for owner, calendars in self.calendar_shares.items()
+            for calendar, share in calendars.items()
+            if user_id in share.get("pending_users", [])
         ]
 
     def snapshot(self, include_log: bool = False) -> Dict[str, Any]:

@@ -242,6 +242,19 @@ def test_freebusy_shared_events_are_redacted_from_calendar_reads(client):
     }
     assert client.post("/v1/commands", json=share, headers=headers()).status_code == 200
 
+    response = command("01J00000000000000000000065")
+    response.update({
+        "type": "RESPOND_CALENDAR_SHARE",
+        "uid": "alice:calendar:health",
+        "sender_id": "bob",
+        "payload": {
+            "owner": "alice",
+            "calendar": "health",
+            "response": "ACCEPTED",
+        },
+    })
+    assert client.post("/v1/commands", json=response, headers=headers("bob")).status_code == 200
+
     sync_snapshot = client.get("/v1/sync", headers=headers("bob")).json()["snapshot"]
     sync_event = sync_snapshot["events"]["alice:health-event"]
     kv_event = client.get("/v1/kv/*", headers=headers("bob")).json()["events"][

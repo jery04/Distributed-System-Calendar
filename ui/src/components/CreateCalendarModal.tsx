@@ -12,13 +12,13 @@ const calendarColors = ["#81c995", "#c58af9", "#e5a84b", "#f28b82", "#dc5f67", "
 export function CreateCalendarModal(props: Props) {
   const [name, setName] = useState("");
   const [color, setColor] = useState(calendarColors[0]);
-  const [visibility, setVisibility] = useState<"private" | "public">("private");
+  const [visibility, setVisibility] = useState<"private" | "public">("public");
 
   useEffect(() => {
     if (!props.open) return;
     setName("");
     setColor(calendarColors[0]);
-    setVisibility("private");
+    setVisibility("public");
   }, [props.open]);
 
   if (!props.open) return null;

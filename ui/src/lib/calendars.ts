@@ -33,6 +33,13 @@ export function isEventVisibleToUser(
   attendance: Record<string, Record<string, string>>
 ) {
   const response = attendance[event.uid]?.[currentUser];
+  const hasAcceptedInvitation = response?.endsWith("ACCEPTED") === true;
+  const hasPendingInvitation = event.kind === "group"
+    && event.organizer !== currentUser
+    && event.participants.includes(currentUser)
+    && event.state !== "CANCELLED"
+    && event.state !== "EXPIRED"
+    && (!response || response === "NEEDS_ACTION");
   const hasSharedCalendarAccess = calendarShares.some((share) =>
     share.owner === event.organizer
     && share.users.includes(currentUser)
@@ -49,12 +56,15 @@ export function isEventVisibleToUser(
     && event.participants.includes(currentUser)
     && response?.endsWith("DECLINED")
     && !hasSharedCalendarAccess
+    && !visibleUsers.includes(event.organizer)
   ) {
     return false;
   }
   if (
     event.organizer !== currentUser
     && hasSharedCalendarAccess
+    && !hasAcceptedInvitation
+    && !hasPendingInvitation
     && !visibleUsers.includes(event.organizer)
   ) {
     return false;
