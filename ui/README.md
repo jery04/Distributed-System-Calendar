@@ -1,67 +1,76 @@
-# SD Calendario UI
+# 📌 Web Application
 
-Aplicación React + TypeScript + Vite para el calendario local-first de SD-Calendario.
+The `ui/` directory contains the React and TypeScript browser application,
+Vite development server and proxy, styling, and product screenshots for SD
+Calendar. It presents the calendar while keeping a local projection and
+retryable command queue in the browser.
 
-## Requisitos
+## 🧭 Responsibilities
 
-- Node.js 18+
-- Backend FastAPI disponible en `http://localhost:8081`–`8083` (la UI usa el
-  proxy de Vite para `/api/1`, `/api/2` y `/api/3` y conmuta automáticamente si
-  una o dos APIs no responden)
+- Register and authenticate a calendar user through the API.
+- Render personal and group calendars, custom layers, shared calendars,
+  availability, invitations, and event details.
+- Create, edit, reply to, cancel, and negotiate calendar events.
+- Sign command envelopes with the browser's device key, queue operations
+  locally, synchronize incrementally, and fail over across stateless APIs.
+- Surface connection state and a diagnostic view of queued and synchronized
+  work.
 
-## Instalación y ejecución
+## 📂 Layout
 
-Inicie el backend en `8081` con un token configurado para cada usuario de prueba:
-
-```powershell
-$env:SDCAL_API_TOKENS='{"alice":"<token-alice-de-32-caracteres-o-mas>","bob":"<token-bob-de-32-caracteres-o-mas>"}'
-python -m server.cmd.sdcald --no-ray --port 8081
+```text
+ui/
+|-- src/
+|   |-- App.tsx                      Session, calendar, and sync orchestration
+|   |-- main.tsx                     Browser application entry point
+|   |-- components/
+|   |   |-- AuthScreen.tsx           Registration and sign-in
+|   |   |-- CalendarGrid.tsx         Date and event views
+|   |   |-- Sidebar.tsx              Layers, friends, and invitations
+|   |   |-- TopBar.tsx               Navigation, status, theme, and account
+|   |   |-- EventModal.tsx            Create/edit event forms
+|   |   |-- EventDetailModal.tsx      Attendance and meeting actions
+|   |   |-- ShareCalendarModal.tsx    Per-recipient sharing permissions
+|   |   |-- CreateCalendarModal.tsx   Custom calendar creation
+|   |   `-- DistributedInspector.tsx  Outbox and sync diagnostics
+|   |-- lib/                          API, crypto, outbox, local projections
+|   |-- styles/index.css              Application theme and layout
+|   `-- types/protocol.ts             Client protocol and calendar types
+|-- ui-screenshots/                   UI reference images
+|-- public/                           Static public assets
+|-- index.html
+|-- package.json                      Scripts and dependencies
+|-- package-lock.json
+|-- vite.config.ts                    Development/preview API proxy
+|-- tsconfig.json
+|-- tailwind.config.js
+|-- postcss.config.js
+`-- README.md
 ```
 
-Inicie la UI en otra terminal:
+## ▶️ Run locally
+
+Use Node.js 18 or later. Start a backend API on ports `8081`–`8083`, then run:
 
 ```bash
-cd ui
 npm install
 npm run dev
 ```
 
-Abrir `http://localhost:5173`.
+Open <http://localhost:5173>. The Vite proxy exposes APIs as `/api/1`,
+`/api/2`, and `/api/3`. The client retains the last responsive API and tries
+the alternatives on connection failures and server errors. A reverse proxy
+deployment can provide equivalent same-origin routes or configure
+`VITE_API_BASES` at build time.
 
-El proxy de desarrollo (y el de `npm run preview`) expone las tres APIs como
-`/api/1`, `/api/2` y `/api/3` hacia los puertos `8081`–`8083`. La UI intenta
-la última API sana y, ante un error de red o una respuesta 5xx, prueba las
-siguientes; un fallo transitorio de validación de sesión no borra la sesión
-local. Para publicar el build estático detrás de otro servidor, exponga rutas
-`/api/1..3` en el mismo origen o compile con `VITE_API_BASES` apuntando a URLs
-con CORS habilitado.
-
-En cada navegador o perfil, abra **Cuenta**, seleccione el usuario e introduzca
-su token Bearer. La UI guarda los tokens en el almacenamiento local de ese
-navegador y los envía a la API; el servidor valida que coincidan con el emisor
-de cada comando. Para probar una invitación entre dos usuarios, use perfiles
-distintos, configure Alice en uno y Bob en el otro, cree la reunión con Bob como
-participante y acepte o rechace desde su perfil.
-
-Al registrar una cuenta nueva, la UI elimina de ese navegador cualquier caché
-local anterior vinculada al mismo identificador (capas personalizadas, eventos
-en caché, cursores de sincronización, claves del dispositivo y comandos offline
-pendientes). Esto evita que datos locales sobrevivan a un borrado del backend y
-se mezclen con una cuenta recién creada con el mismo identificador.
-
-## Construcción
+Build and preview the static application with:
 
 ```bash
 npm run build
 npm run preview
 ```
 
-## Demostración offline
-
-1. Desconecte temporalmente la UI del backend, por ejemplo usando **Offline**
-   en la pestaña Network de las herramientas de desarrollo del navegador.
-2. Cree eventos personales o reuniones de grupo.
-3. Los sobres firmados se almacenan en `localStorage` como outbox pendiente.
-4. Restaure la conexión; la aplicación reintentará el outbox automáticamente.
-5. La aplicación envía los comandos autenticados a `/v1/commands` y consulta
-   `/v1/sync` para reconciliar el cursor local.
+For a user-oriented walkthrough with all screenshots, see the
+[UI guide](../docs/UI_GUIDE.md). The API contract, outbox behavior, and
+consistency boundaries are described in the
+[distributed-system architecture](../docs/ARCHITECTURE_REPORT.md).

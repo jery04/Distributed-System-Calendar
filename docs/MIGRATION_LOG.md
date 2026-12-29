@@ -1,11 +1,11 @@
-# Migration log
+# 📘 Migration log
 
-## T0 — Baseline
+## 📘 T0 — Baseline
 
 Date: 2026-12-13
 Branch: `main` at `be70bbd` (T0 commit `5f1a9ce`)
 
-### Environment
+### ⚙️ Environment
 
 - System Python: 3.13.3.
 - The host has no `pip`, no `venv`/`ensurepip`. Node is available (`node v22.24.0`, `npm 10.9.9`).
@@ -29,7 +29,7 @@ Installed versions:
 | cryptography | 51.0.1 |
 | uvicorn | 0.56.0 |
 
-### Test baseline
+### 🧪 Test baseline
 
 Command:
 
@@ -52,7 +52,7 @@ Ray integration tests were installed and all ran (no skips):
 
 Full per-file counts: `test_api` 22, `test_api_raft` 28, `test_auth` 2, `test_dedupe` 1, `test_envelope` 26, `test_fsm` 61, `test_outbox` 10, `test_raft_clock` 2, `test_raft_level2` 4, `test_raft_log` 12, `test_raft_network` 5, `test_raft_node` 13, `test_raft_placement` 15, `test_raft_pre_vote` 8, `test_raft_replication` 9, `test_raft_snapshots` 11, `test_raft_startup` 8, `test_raft_storage` 12, `test_sdcald` 1, `test_state` 3.
 
-### Deployment baseline
+### ⚙️ Deployment baseline
 
 Deferred to **T0b** below: at T0 the Docker client was installed but the current
 user could not access the Docker daemon:
@@ -65,7 +65,7 @@ The user was not in the `docker` group, so `./deploy/up.sh`,
 `./deploy/verify_cluster.py`, `./deploy/caos-nivel2.sh` and
 `./deploy/caos-any-two.sh` were **not run** at T0.
 
-### Changes
+### 📘 Changes
 
 - Added `docs/MIGRATION_LOG.md`.
 - Added `/RAY_REMOVAL_HANDOFF.md` to `.gitignore` (local planning document).
@@ -74,7 +74,7 @@ No source code was changed in T0.
 
 ---
 
-## T0b — Deployment baseline (Docker)
+## ⚙️ T0b — Deployment baseline (Docker)
 
 Date: 2026-12-13
 Branch: `main`, after the T0 commit.
@@ -84,7 +84,7 @@ T0's acceptance is "baseline numbers recorded; no code changes". T0b is a
 deployment turned out to be broken and needed a fix before it could be
 measured.
 
-### Access
+### 📌 Access
 
 - The user added `alex` to the `docker` group. `docker info` reports
   `29.10.2 | Ubuntu 25.04`, no `sudo`.
@@ -99,7 +99,7 @@ measured.
   Dockerfiles request. This is a host/network workaround, not a repository
   change; on a host with Docker Hub access the build pulls the official image.
 
-### Bug found: Ray 2.61 enables token authentication by default
+### 🛡️ Bug found: Ray 2.61 enables token authentication by default
 
 `./deploy/up.sh` failed on the first real run. The head exited with:
 
@@ -130,7 +130,7 @@ Fix (T0b commit):
 
 Every site carries a `Temporal: se elimina junto con Ray en T10` comment.
 
-### Port exposure
+### 📌 Port exposure
 
 `up.sh` published the head ports on every interface:
 
@@ -152,7 +152,7 @@ The API ports stay on all interfaces (`0.0.0.0:8081-8083`): they require a
 bearer token. `verify_cluster.py` and the chaos scripts use `localhost`, so the
 loopback binding does not affect them.
 
-### Verification results
+### 🧪 Verification results
 
 All commands ran on this host with:
 
@@ -204,7 +204,7 @@ Placement was `resource:sdcal-node-1..5`, one replica per worker, all five
    running on the same host. The virtualenv had to be recreated because
    `/tmp/opencode` was cleaned during the session.
 
-### Incident after the chaos run
+### 🛡️ Incident after the chaos run
 
 About 55 minutes after the deployment came up, `ray-worker-1` exited with
 `137` (`SIGTERM`, then `SIGKILL` 10 s later), with `OOMKilled=false`. Its Ray
@@ -224,13 +224,13 @@ Two facts are worth keeping:
   `Ray no registra el recurso sdcal-node-1`; re-running it after that delay
   passes.
 
-### Not run
+### 📌 Not run
 
 - `./deploy/caos-any-two.sh` (36 pairs / 9 containers): not part of T0 and not
   requested; it is the T9 comparison point.
 - UI (`npm run dev` / `npm run build`): unchanged in T0b.
 
-### Changes
+### 📘 Changes
 
 Deployment and documentation only; no `server/`, `pkg/`, `client/` or `ui/`
 code was touched:
@@ -243,7 +243,7 @@ code was touched:
 - `RAY_REMOVAL_HANDOFF.md` (gitignored): §10 and §14 record the auth default,
   the ghcr base-image workaround and the loopback binding.
 
-### Open issues
+### 📌 Open issues
 
 - The Ray head is still a single point of failure, and the deployment assumes
   the host can hold six Ray processes.
@@ -251,12 +251,12 @@ code was touched:
 
 ---
 
-## T1 — Raft transport injection seam
+## 🧩 T1 — Raft transport injection seam
 
 Date: 2026-12-13
 Branch: `main`, after T0b (`4462f68`)
 
-### Changes
+### 📘 Changes
 
 - Added an optional `transport` argument to `RaftReplica`. The parameter is
   appended after the existing constructor arguments, so the positional actor
@@ -275,7 +275,7 @@ This is an injection seam only. Message encoding, transport failure handling,
 timeouts, the Raft protocol, the public HTTP API and the SQLite schema are
 unchanged.
 
-### Test-first sequence
+### 🧪 Test-first sequence
 
 Before the implementation, the new test file was run with:
 
@@ -304,7 +304,7 @@ also run:
 
 → **108 passed, 0 failed, 0 errors, 0 skipped**.
 
-### Full-suite result
+### 🧪 Full-suite result
 
 Command:
 
@@ -318,26 +318,26 @@ All 26 Ray integration tests ran; none was skipped. The only warning was the
 pre-existing `StarletteDeprecationWarning` about `httpx` in FastAPI's
 `TestClient`.
 
-### Acceptance
+### 🧪 Acceptance
 
 - A `RaftReplica` can be built with an in-memory transport and communicates
   through it.
 - Omitting the transport preserves the `RayTransport` default.
 - The whole existing suite remains green with no skipped Ray tests.
 
-### Open issues
+### 📌 Open issues
 
 - The native transport and wire codec are intentionally deferred to T2 and T4.
 - No deployment or runtime-mode changes were made in T1.
 
 ---
 
-## T2 — Versioned Raft wire codec
+## 🧩 T2 — Versioned Raft wire codec
 
 Date: 2026-12-14
 Branch: `main`, after T1 (`0a40031`)
 
-### Changes
+### 📘 Changes
 
 - Added `server/ray_app/consensus/codec.py` with `CODEC_VERSION = 1`,
   `encode(message) -> bytes`, `decode(data)` and `CodecError`.
@@ -361,7 +361,7 @@ Branch: `main`, after T1 (`0a40031`)
 - Exported `CODEC_VERSION`, `CodecError`, `encode` and `decode` from
   `server/ray_app/consensus/__init__.py`.
 
-### Test-first sequence
+### 🧪 Test-first sequence
 
 Before the implementation, the new test file was run with:
 
@@ -392,7 +392,7 @@ Coverage includes:
 - unknown message types and invalid base64;
 - rejection of non-JSON commands instead of falling back to pickle.
 
-### Related and full-suite results
+### 🧪 Related and full-suite results
 
 The related Raft suite, including the Ray-backed Raft integration test, was run
 with:
@@ -419,7 +419,7 @@ recreated with `pip install -e ".[test]"`. Ray remained pinned to **2.61.0**;
 the loose FastAPI/uvicorn ranges resolved to 0.168.1 and 0.57.0 respectively,
 and the full suite passed with those versions.
 
-### Acceptance
+### 🧪 Acceptance
 
 - Every type in `consensus/messages.py` has an explicit round-trip test.
 - `LogEntry.command`, empty and large payloads, and `InstallSnapshot` bytes are
@@ -427,7 +427,7 @@ and the full suite passed with those versions.
 - Unknown versions are rejected.
 - No pickle is used.
 
-### Open issues
+### 📌 Open issues
 
 - The codec is not wired into a transport yet; `NativeTransport` will use it in
   T4. Ray actors continue to pickle messages until T10, which is unchanged in
@@ -437,12 +437,12 @@ and the full suite passed with those versions.
 
 ---
 
-## T3 — Native replica process
+## 📌 T3 — Native replica process
 
 Date: 2026-12-14
 Branch: `main`, after T2 (`422ec13`)
 
-### Changes
+### 📘 Changes
 
 - Added `server/cmd/sdcal_replica.py`, one process per replica:
   - stable replica ID from `--replica-id` or `SDCAL_REPLICA_ID`;
@@ -472,7 +472,7 @@ Branch: `main`, after T2 (`422ec13`)
   initialized. Inside a Ray actor the behavior is unchanged; a native process
   with Ray installed but not initialized no longer raises.
 
-### Test-first sequence
+### 🧪 Test-first sequence
 
 Before the implementation:
 
@@ -510,7 +510,7 @@ Coverage includes:
   schema, refusing a second writer on the same database, shutting down through
   Uvicorn's lifespan, preserving SQLite integrity and releasing the lock.
 
-### Related and full-suite results
+### 🧪 Related and full-suite results
 
 ```bash
 /tmp/opencode/sdcal-venv/bin/python -m pytest server/tests/test_native_replica.py server/tests/test_raft_*.py server/tests/test_ray_raft.py --junitxml=/tmp/opencode/sdcal-t3-related.xml
@@ -528,7 +528,7 @@ Full suite:
 totals). This is the T2 baseline of 304 tests plus the seven T3 tests. All 26
 `test_ray_*` integration tests ran; none was skipped.
 
-### Acceptance
+### 🧪 Acceptance
 
 - The process starts, serves health/status, and shuts down through the app
   lifespan with a valid SQLite database.
@@ -536,7 +536,7 @@ totals). This is the T2 baseline of 304 tests plus the seven T3 tests. All 26
 - The database keeps the `n*.db` name and the existing schema.
 - Tick and RPC/status access are serialized by the same runtime lock.
 
-### Open issues
+### 📌 Open issues
 
 - `PendingNativeTransport` is temporary; T4 replaces it with the synchronous
   native HTTP transport and its timeout/failure semantics.
@@ -549,12 +549,12 @@ totals). This is the T2 baseline of 304 tests plus the seven T3 tests. All 26
 
 ---
 
-## T4 — Synchronous native transport
+## 🔌 T4 — Synchronous native transport
 
 Date: 2026-12-14
 Branch: `main`, after T3 (`bc6e23b`)
 
-### Changes
+### 📘 Changes
 
 - Added `server/native/transport.py` with `NativeTransport`, a synchronous
   `send(source, target, message)` implementation over HTTP.
@@ -585,7 +585,7 @@ Branch: `main`, after T3 (`bc6e23b`)
   the environment. `PendingNativeTransport` was removed, and the T3 message
   test now uses an empty `NativeTransport`.
 
-### Test-first sequence
+### 🧪 Test-first sequence
 
 Before the implementation:
 
@@ -623,7 +623,7 @@ Coverage includes:
 - `reset(target)`;
 - `build_replica` wiring the peer map and timeout into `NativeTransport`.
 
-### Related and full-suite results
+### 🧪 Related and full-suite results
 
 ```bash
 /tmp/opencode/sdcal-venv/bin/python -m pytest server/tests/test_native_transport.py server/tests/test_native_replica.py server/tests/test_raft_*.py server/tests/test_ray_raft.py --junitxml=/tmp/opencode/sdcal-t4-related.xml
@@ -641,7 +641,7 @@ Full suite:
 totals). This is the T3 baseline of 311 tests plus the 20 T4 tests. All 26
 `test_ray_*` integration tests ran; none was skipped.
 
-### Acceptance
+### 🧪 Acceptance
 
 - Success against a local server: passed.
 - Connection refused: passed.
@@ -651,7 +651,7 @@ totals). This is the T3 baseline of 311 tests plus the 20 T4 tests. All 26
 - Recovery after cooldown: passed.
 - Timeouts and failure policy configurable through the environment: passed.
 
-### Open issues
+### 📌 Open issues
 
 - `ReplicaRuntime.tick` holds the consensus lock while `RaftNode` sends RPCs,
   as Ray's single-threaded actor did implicitly. With synchronous HTTP this can
@@ -664,9 +664,9 @@ totals). This is the T3 baseline of 311 tests plus the 20 T4 tests. All 26
 - The replica endpoints still have no shared-secret authentication. They are
   intended for the internal Docker network and will be hardened in deployment.
 
-## T5 — Non-Ray multi-process integration suite
+## 🗓️ T5 — Non-Ray multi-process integration suite
 
-### Changes
+### 📘 Changes
 
 - `server/native/metrics.py` (new) — `ReplicaMetrics` with nearest-rank
   percentiles for tick wall time, tick lock wait, lock-held time and incoming
@@ -700,7 +700,7 @@ totals). This is the T3 baseline of 311 tests plus the 20 T4 tests. All 26
   `server/tests/test_native_metrics.py` (metrics, endpoints, threadpool
   serving, lock release while sending).
 
-### Harness
+### 📌 Harness
 
 `NativeCluster` launches real `python -m server.cmd.sdcal_replica` processes
 with dynamic loopback ports, a per-test temporary directory and one SQLite file
@@ -724,7 +724,7 @@ pytest -m "not slow"
 `SDCAL_T5_METRICS=/path/to/file.jsonl` appends every measurement taken, so the
 numbers below are reproducible.
 
-### Test-first sequence
+### 🧪 Test-first sequence
 
 1. `server/tests/test_raft_deferred.py` — queued sends never touch the
    transport; old-term `AppendEntriesResponse` cannot commit; a newer term in a
@@ -741,7 +741,7 @@ numbers below are reproducible.
    database, `InstallSnapshot` to a lagging replica, `sender_id`+`msg_id`
    dedupe, five 30 s quiet windows, and the two stress scenarios.
 
-### Scenarios covered
+### 🧪 Scenarios covered
 
 | Scenario | Test |
 | --- | --- |
@@ -755,7 +755,7 @@ numbers below are reproducible.
 | All 5 replicas ticking under continuous writes | `test_concurrent_ticks_with_continuous_writes` |
 | Leader with 2 hung followers, quorum still available | `test_leader_with_two_hung_followers_keeps_quorum` |
 
-### Results
+### 🧪 Results
 
 ```bash
 /tmp/opencode/sdcal-venv/bin/python -m pytest server/tests/test_native_integration.py -m integration -rs -v
@@ -785,7 +785,7 @@ every other run, including in isolation, at `a923076` and in the final run
 above. It is a timing-sensitive Ray cluster-churn test, not a native-path
 regression, and no test was skipped or weakened because of it.
 
-### Medidas de tick/lock
+### 📌 Medidas de tick/lock
 
 Measured with the default production timings — tick 50 ms, heartbeat 50 ms,
 election timeout 500–1500 ms, transport timeout 100 ms, 2 failures / 0.5 s
@@ -860,7 +860,7 @@ blocking came entirely from the lock, not from the transport itself, and one
 round trip per peer per tick was enough to sustain 38–74 commits/s (384 to 750
 commands in 10 s, depending on host load) with five processes on one host.
 
-### Acceptance
+### 🧪 Acceptance
 
 - Suite runs without Ray: passed (clean venv, `pip list | grep -i ray` empty).
 - Dynamic ports and temporary directories: passed (no fixed ports, no shared
@@ -874,7 +874,7 @@ commands in 10 s, depending on host load) with five processes on one host.
 - Stress scenarios (a) and (b): passed; see the measurements above.
 - Full suite with Ray: 369 passed, 0 failed, 0 skipped.
 
-### Commits
+### 📘 Commits
 
 - `test: add non-ray multi-replica integration suite` (`6fd3ecc`) — harness,
   scenarios, metrics, internal endpoints, configurable timings.
@@ -883,7 +883,7 @@ commands in 10 s, depending on host load) with five processes on one host.
   and the measurements above. It is the commit that adds this T5 section, so it
   refers to itself by message instead of by hash.
 
-### Open issues
+### 📌 Open issues
 
 - *(Resolved in PRE-T6 (b).)* The leader's tick wall time reached ~233 ms with
   two hung peers because each probe waited for the 100 ms transport timeout.
@@ -896,11 +896,11 @@ commands in 10 s, depending on host load) with five processes on one host.
 - The replica endpoints still have no shared-secret authentication (unchanged
   from T4; addressed by T6 requirement 6).
 
-## PRE-T6 — Stale responses and tick send ordering
+## 📌 PRE-T6 — Stale responses and tick send ordering
 
 Two short prerequisites before the native cluster facade.
 
-### (a) Stale-response cases covered by `test_raft_deferred.py`
+### 🧪 (a) Stale-response cases covered by `test_raft_deferred.py`
 
 | Required case | Test |
 | --- | --- |
@@ -924,7 +924,7 @@ within a term (`max()` on the stored match index and on the next index), which
 is what the retry loop implicitly assumed.
 
 
-### (b) Tick send ordering and heartbeat delay
+### 📌 (b) Tick send ordering and heartbeat delay
 
 The T5 open issue was real: a leader with two `SIGSTOP`ped followers still
 reached a 264.88 ms tick and left the healthy followers with a 271.60 ms
@@ -992,7 +992,7 @@ run of the same module at `aa9a7b3` (before the PRE-T6 commits) also passed,
 confirming it is a Ray cluster-churn timing flake rather than a consensus
 regression.
 
-### Commits
+### 📘 Commits
 
 - `test: cover stale raft replies and keep replication progress monotonic`
   (`4febb01`) — the five stale-response cases and the monotonic `match_index`
@@ -1002,12 +1002,12 @@ regression.
   the measurements above.
 
 
-## T6 — Native cluster client and leader-side availability
+## 🧩 T6 — Native cluster client and leader-side availability
 
 Date: 2026-12-15
 Branch: `main`, after PRE-T6 (`8096d55`)
 
-### Changes
+### 📘 Changes
 
 - Added `server/native/cluster.py` with `NativeRaftCluster`, the Ray-free
   counterpart of `RaftCluster`. It keeps the same facade: `propose`,
@@ -1059,7 +1059,7 @@ Branch: `main`, after PRE-T6 (`8096d55`)
   (`InternalAuth.dev()` for in-process apps, `SDCAL_INTERNAL_TOKEN` for the
   subprocess and multi-replica harnesses).
 
-### Configuration
+### ⚙️ Configuration
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -1068,7 +1068,7 @@ Branch: `main`, after PRE-T6 (`8096d55`)
 | `SDCAL_INTERNAL_DEV_MODE` | unset | `1`/`true`/`yes`/`on` explicitly allows an unauthenticated internal surface |
 | `SDCAL_RAFT_TRANSPORT_TIMEOUT` | `0.1` s | Replica-to-replica Raft RPC timeout (T4, unchanged) |
 
-### Test-first sequence
+### 🧪 Test-first sequence
 
 Before the implementation:
 
@@ -1085,7 +1085,7 @@ file parametrizes the same test functions over `RaftCluster` with a fake Ray
 and over `NativeRaftCluster` with local HTTP replicas; it is not a copy per
 backend.
 
-### Results
+### 🧪 Results
 
 - Contract + native client, Ray venv: **24 passed, 0 failed, 0 skipped**.
 - Contract + native client + internal auth, no-Ray venv: **29 passed, 0
@@ -1128,7 +1128,7 @@ PRE-T6 (a) and (b) remain as recorded above: the five stale-response cases
 and the send-ordering/parallel-send measurements (tick p99 264.88 ms → 137.89
 ms; healthy-follower gap max 271.60 ms → 127.7 ms).
 
-### Acceptance
+### 🧪 Acceptance
 
 - Same facade and `NoLeaderError`: passed (shared contract tests).
 - Leader discovery picks the highest term and confirms it twice: passed.
@@ -1143,26 +1143,26 @@ ms; healthy-follower gap max 271.60 ms → 127.7 ms).
   described under Results.
 - Real replicas: leader down, `SIGSTOP` minority and restart: passed.
 
-### Commits
+### 📘 Commits
 
 - `feat: native RaftCluster client and leader-side availability` — this
   section, the facade, internal auth, protected read endpoints, the leader
   `quorum_confirmed` signal, contract/native/auth tests and the real-replica
   facade scenarios.
 
-### Open issues
+### 📌 Open issues
 
 - *(For T7.)* `sdcald` still defaults to the Ray runtime; `NativeRaftCluster`
   is not wired into the API entrypoint yet.
 - *(For T8.)* Replica containers do not receive `SDCAL_INTERNAL_TOKEN` from
   the deployment scripts yet; the multi-process harness does.
 
-## T7 — Runtime switch
+## 📌 T7 — Runtime switch
 
 Date: 2026-12-16
 Branch: `main`, after T6 (`f03ec61`)
 
-### Changes
+### 📘 Changes
 
 - `server/cmd/sdcald.py`:
   - Added `--runtime {ray,native}` with default `ray`. Ray remains the
@@ -1188,14 +1188,14 @@ Branch: `main`, after T6 (`f03ec61`)
   replicas decide the policy (token or explicit dev mode) and
   `NativeRaftCluster` reads the same variable from the environment.
 
-### Test-first sequence
+### 🧪 Test-first sequence
 
 Before the implementation, the new tests in `test_sdcald.py` failed with
 `AttributeError: module 'server.cmd.sdcald' has no attribute 'build_parser'`
 and `unrecognized arguments: --runtime native` (7 failed, 2 passed). After
 the implementation the same file is **9 passed, 0 failed, 0 skipped**.
 
-### Results
+### 🧪 Results
 
 - `test_api.py`, `test_api_raft.py`, `test_sdcald.py` and
   `test_native_cluster.py` with Ray: **68 passed, 0 failed, 0 skipped**.
@@ -1212,7 +1212,7 @@ the implementation the same file is **9 passed, 0 failed, 0 skipped**.
 - Full no-Ray integration suite: **18 passed, 0 failed, 0 skipped** in
   220.66 s.
 
-### Acceptance
+### 🧪 Acceptance
 
 - `sdcald --runtime=ray|native`: passed; `--no-ray` still works and is
   aliased to `--embedded`.
@@ -1224,13 +1224,13 @@ the implementation the same file is **9 passed, 0 failed, 0 skipped**.
 - Native path never touches `ObjectRef`/Ray: passed (route test with a
   raising Ray stub).
 
-### Commits
+### 📘 Commits
 
 - `feat: add --runtime switch for native raft backend` — this section, the
   CLI runtime switch and peer configuration, the native runtime tests and
   the real-replica API test.
 
-### Open issues
+### 📌 Open issues
 
 - *(For T8.)* The deployment scripts still start the Ray topology; native
   APIs need `SDCAL_RAFT_PEERS` and replicas need `SDCAL_INTERNAL_TOKEN` from
@@ -1239,12 +1239,12 @@ the implementation the same file is **9 passed, 0 failed, 0 skipped**.
   addressed by T7.
 
 
-## T8 — Native deployment
+## ⚙️ T8 — Native deployment
 
 Date: 2026-12-16
 Branch: `main`, after T7 (`8ee8ea6`)
 
-### Changes
+### 📘 Changes
 
 - `deploy/Dockerfile.replica`: native replica image on `python:3.12-slim`,
   installing only `fastapi`, `uvicorn` and `cryptography` (no Ray and no
@@ -1277,7 +1277,7 @@ Branch: `main`, after T7 (`8ee8ea6`)
   Dockerfiles, native `up` topology, validation errors, stop/down cleanup and
   native/Ray `verify_cluster.py` paths.
 
-### Test-first sequence
+### 🧪 Test-first sequence
 
 Before the implementation, `test_deploy_native.py` failed **9 failed, 0
 passed** (missing `Dockerfile.replica`, `up-native.sh`, native cleanup and
@@ -1285,7 +1285,7 @@ passed** (missing `Dockerfile.replica`, `up-native.sh`, native cleanup and
 is **9 passed, 0 failed, 0 skipped** with Ray and also **9 passed, 0 failed,
 0 skipped** in the no-Ray environment.
 
-### Acceptance (real Docker run)
+### 🧪 Acceptance (real Docker run)
 
 - `./deploy/up-native.sh` built both native images, started 5 replicas and 3
   APIs, and reported `despliegue nativo listo: APIs en 8081-8083`.
@@ -1317,7 +1317,7 @@ is **9 passed, 0 failed, 0 skipped** with Ray and also **9 passed, 0 failed,
   (both with and without Ray).
 - Full suite with Ray: **431 passed, 0 failed, 0 skipped** in 307.14 s.
 
-### Acceptance column
+### 🧪 Acceptance column
 
 - `up` reaches `/ready` on all APIs: passed (real `up-native.sh` + `curl` all
   three APIs).
@@ -1325,13 +1325,13 @@ is **9 passed, 0 failed, 0 skipped** with Ray and also **9 passed, 0 failed,
 - images do not contain Ray: passed (`find_spec('ray') is None` in both).
 - `start.ps1` still works: passed with PowerShell 7.4.6.
 
-### Commits
+### 📘 Commits
 
 - `feat: native docker deployment without ray head/workers` — this section,
   native Dockerfiles, `up-native.sh`, `stop.sh`/`down.sh` native cleanup,
   native `verify_cluster.py` support and the deployment tests.
 
-### Open issues
+### 📌 Open issues
 
 - *(For T9.)* `caos-nivel2.sh` and `caos-any-two.sh` still target the Ray
   nine-container topology (`ray-head`/`ray-worker-*`).
@@ -1339,12 +1339,12 @@ is **9 passed, 0 failed, 0 skipped** with Ray and also **9 passed, 0 failed,
   `verify_cluster.py` remain until T10.
 
 
-## T9 — Native chaos scripts
+## 🛡️ T9 — Native chaos scripts
 
 Date: 2026-12-16
 Branch: `main`, after T8 (`6329c39`)
 
-### Changes
+### 📘 Changes
 
 - `deploy/caos-nivel2.sh` now runs against the native eight-container
   deployment (`deploy/up-native.sh`):
@@ -1373,7 +1373,7 @@ Branch: `main`, after T8 (`6329c39`)
   This keeps the recovery check without depending on the noop race. (The
   test and the rest of the Ray suite are removed in T10.)
 
-### Test-first sequence
+### 🧪 Test-first sequence
 
 Before changing the scripts, `test_chaos_native.py` was **7 failed, 0 passed**
 (the scripts still invoked `deploy/up.sh`, named Ray containers and used 36
@@ -1382,7 +1382,7 @@ pairs). After the implementation the same file is **7 passed, 0 failed,
 are **16 passed, 0 failed, 0 skipped** with Ray and also **16 passed, 0 failed,
 0 skipped** in the no-Ray environment.
 
-### Real Docker acceptance
+### 🧪 Real Docker acceptance
 
 Both chaos scripts ran on the real native deployment with
 `SDCAL_SKIP_BUILD=1`, the T8 native images and the existing
@@ -1427,7 +1427,7 @@ Both chaos scripts ran on the real native deployment with
 All containers were stopped with `deploy/stop.sh` afterwards; the data volumes
 were retained.
 
-### Acceptance column
+### 🧪 Acceptance column
 
 - Quorum 3/5 write test passes: passed (`caos-nivel2.sh`, real Docker).
 - Every pair of failures keeps or recovers service as expected: passed
@@ -1435,22 +1435,22 @@ were retained.
 - Dedupe verified after recovery: passed (`caos-nivel2.sh`, API 8082).
 - Results saved in the migration log: this section.
 
-### Commits
+### 📘 Commits
 
 - `test: adapt chaos scripts to native topology` — both chaos scripts,
   `test_chaos_native.py`, the `test_ray_placement.py` recovery-race fix and
   this section.
 
-### Open issues
+### 📌 Open issues
 
 - *(For T10.)* Ray Dockerfiles, Ray scripts, Ray modules and the Ray branch of
   `verify_cluster.py` remain until Ray is removed.
 - *(For T11.)* README and `RAY_REMOVAL_HANDOFF.md` still describe the Ray
   deployment and its 36-pair chaos count.
 
-## T10 — Remove Ray runtime and dependencies
+## 📌 T10 — Remove Ray runtime and dependencies
 
-### Changes
+### 📘 Changes
 
 - `server/cmd/sdcald.py`: `DEFAULT_RUNTIME = "native"` and the parser only
   accepts `--runtime native`. `--no-ray`/`--embedded` and
@@ -1484,7 +1484,7 @@ were retained.
   calls `deploy/up-native.sh`.
 - `pyproject.toml`: removed the `ray[client]==2.61.0` dependency.
 
-### Tests: TDD and removed/changed tests
+### 🧪 Tests: TDD and removed/changed tests
 
 Test-first targeted files initially failed against the Ray-default code
 (`test_sdcald.py` first failure, then the old default blocked on Ray connect).
@@ -1521,7 +1521,7 @@ Changes and removals, per the working rule:
   symbols are not exported, and `server`/`deploy`/`pyproject.toml` contain no
   Ray imports or `ray.` code references.
 
-### Verification
+### 🧪 Verification
 
 - Ray uninstalled check in `/tmp/opencode/sdcal-noray-venv/bin/python`:
   `import ray` raises `ModuleNotFoundError: No module named 'ray'`.
@@ -1532,7 +1532,7 @@ Changes and removals, per the working rule:
   pyproject.toml`, after removing stale untracked `__pycache__` directories):
   no matches. `git diff --check` clean.
 
-### Real Docker acceptance (T8/T9 re-run)
+### 🧪 Real Docker acceptance (T8/T9 re-run)
 
 Rebuilt both native images from the T10 tree (`SDCAL_SKIP_BUILD=0
 ./deploy/up-native.sh`; API and replica images report
@@ -1556,7 +1556,7 @@ Rebuilt both native images from the T10 tree (`SDCAL_SKIP_BUILD=0
 - All containers were stopped with `deploy/stop.sh`; the original data
   volumes were restored and retained. `deploy/down.sh` was not run.
 
-### Acceptance column
+### 🧪 Acceptance column
 
 - Acceptance grep finds nothing relevant: passed.
 - Full `pytest` passes with 0 skipped due to missing Ray and Ray uninstalled:
@@ -1564,23 +1564,23 @@ Rebuilt both native images from the T10 tree (`SDCAL_SKIP_BUILD=0
 - T8/T9 checks pass again: passed (native rebuild, verify, level-2 chaos,
   28/28 pairs).
 
-### Document check
+### 🧪 Document check
 
 - No contradiction in `RAY_REMOVAL_HANDOFF.md` T10 row found. T11 still owns
   updating README, the handoff and `deploy/manual-deployment.md`, which still
   reference the removed Ray deployment/`up.sh`.
 
-### Commits
+### 📘 Commits
 
 - `chore: remove ray runtime and dependencies` — runtime/API/deploy/pyproject
   cleanup, test updates removals, `test_ray_removed.py` and this section.
 
-## T11 — Document native runtime and failure model
+## 🛡️ T11 — Document native runtime and failure model
 
 Date: 2026-12-17
 Branch: `main`, after T10 (`31c4ef1`)
 
-### Changes
+### 📘 Changes
 
 - `README.md`: replaced the Ray/9-container description with the native
   8-container topology (3 stateless APIs + 5 native Raft replicas), explained
@@ -1607,7 +1607,7 @@ Branch: `main`, after T10 (`31c4ef1`)
   `./deploy/stop.sh` command works without `bash`; it had been committed as
   `100644` in T10.
 
-### Commands documented and verification
+### 🧪 Commands documented and verification
 
 The previous `/tmp/opencode` virtualenv had been cleaned by the environment;
 a fresh environment was created as in T0:
@@ -1676,7 +1676,7 @@ Not executed in T11, with reasons:
 - Windows-only `.\start.ps1` / `.\stop.ps1`: no PowerShell/Windows on this Linux
   host; covered by deployment tests and unchanged from T8/T10.
 
-### Acceptance column
+### 🧪 Acceptance column
 
 - Docs match the code: passed (README, `deploy/manual-deployment.md` and
   handoff §19 checked against scripts, config defaults, timeouts and images;
@@ -1685,23 +1685,23 @@ Not executed in T11, with reasons:
   above; Windows wrappers, `down.sh` and `demo.sh` are marked not run with
   reasons, and `caos-any-two.sh` was verified in T10 on the same runtime code.
 
-### Open issues
+### 📌 Open issues
 
 - `RAY_REMOVAL_HANDOFF.md` is intentionally gitignored (local planning note),
   so its T11 update exists on disk but is not committed.
 
-### Commits
+### 📘 Commits
 
 - `docs: document native runtime and failure model` — README,
   `deploy/manual-deployment.md`, `pyproject.toml` metadata, `deploy/stop.sh`
   executable bit and this section.
 
-## T12 — Cluster configuration
+## 🧩 T12 — Cluster configuration
 
 Date: 2026-12-18
 Branch: `main`, after T11 (`bf6fb68`)
 
-### Changes
+### 📘 Changes
 
 - Added the project-owned `cluster.yaml` schema and strict loader in
   `server/native/config.py`:
@@ -1728,7 +1728,7 @@ Branch: `main`, after T11 (`bf6fb68`)
   from that file.
 - Added `PyYAML>=6` to project dependencies.
 
-### Test-first sequence
+### 🧪 Test-first sequence
 
 `server/tests/test_cluster_config.py` was written first and failed with
 `ImportError` for the missing loader. It covers valid local/LAN/WAN files,
@@ -1737,7 +1737,7 @@ duplicate IDs/URLs, wrong replica/API counts, invalid bind/URL/profile/ID
 values, placement warnings, `--config`/`--id` selection, unknown replica IDs
 and paths not requiring secrets/certs on disk.
 
-### Verification
+### 🧪 Verification
 
 Targeted command:
 
@@ -1752,29 +1752,29 @@ Result: **90 passed**, 0 failed, 0 skipped (1 third-party deprecation
 warning). Full-suite verification is deferred to the multi-host validation
 tasks; no Ray import or deployment artifact was added.
 
-### Acceptance column
+### 🧪 Acceptance column
 
 - Loader valid/missing/duplicates/wrong-count/bind-vs-advertise tests:
   passed.
 - Same format works for local, LAN and WAN: passed in loader tests (real
   multi-host networking is covered by T17/T18 and is not run on this host).
 
-### Open issues
+### 📌 Open issues
 
 - T13 will apply the named timeout profile; T14 will consume the TLS paths
   and certificate generator; T15/T16 will consume the config for CLI and API
   startup.
 
-### Commits
+### 📘 Commits
 
 - `feat: cluster.yaml configuration for replicas and peers`
 
-## T13 — Timeout profiles
+## ⚙️ T13 — Timeout profiles
 
 Date: 2026-12-18
 Branch: `main`, after T12 (`a831f2a`)
 
-### Changes
+### 📘 Changes
 
 - Added `server/native/profiles.py` with validated `local`, `lan` and `wan`
   timeout profiles:
@@ -1793,7 +1793,7 @@ Branch: `main`, after T12 (`a831f2a`)
   to `NativeTransport`, while legacy `SDCAL_RAFT_TRANSPORT_*` environment
   variables still override them for compatibility.
 
-### Test-first sequence
+### 🧪 Test-first sequence
 
 `server/tests/test_timeout_profiles.py` was written first and failed with
 `ModuleNotFoundError` for the missing profiles module. Tests cover the three
@@ -1801,7 +1801,7 @@ profiles, WAN hypothesis ranges, validation failures, cluster profile flow
 into replica and transport, legacy env precedence, and a WAN-delay transport
 test where the local timeout fails and the WAN profile succeeds.
 
-### Verification
+### 🧪 Verification
 
 ```bash
 /tmp/opencode/sdcal-venv/bin/python -B -m pytest \
@@ -1816,7 +1816,7 @@ traffic-control privileges unavailable to this user. The local-vs-WAN timeout
 churn behavior is covered by the local delayed-peer test; T17 records the
 full LAN/WAN validation status and limitations.
 
-### Acceptance column
+### 🧪 Acceptance column
 
 - Profile validation and selection: passed by unit tests.
 - LAN/WAN netem 5 x 60 s windows and p50/p99 recording: **not verified in this
@@ -1824,21 +1824,21 @@ full LAN/WAN validation status and limitations.
   WAN-delay test passed. Full netem harness is covered by T17 and must be run
   on a privileged Linux test host before claiming acceptance.
 
-### Open issues
+### 📌 Open issues
 
 - `sdcalctl probe` (optional RTT measurement suggesting a profile) will be
   added with the CLI in T15.
 
-### Commits
+### 📘 Commits
 
 - `feat: timeout profiles with netem stability tests`
 
-## T14 — Mutual TLS with project CA
+## 🔐 T14 — Mutual TLS with project CA
 
 Date: 2026-12-18
 Branch: `main`, after T13 (`66f1384`)
 
-### Changes
+### 📘 Changes
 
 - Added `server/native/tls.py`:
   - self-signed project EC P-256 CA (CA key beside `tls_ca_file` with
@@ -1862,7 +1862,7 @@ Branch: `main`, after T13 (`66f1384`)
 - Added `server/cmd/sdcalctl.py` with `gen-certs --config PATH [--force]` and
   a `sdcalctl` console entry point. It prints paths only, never key contents.
 
-### Test-first sequence
+### 🧪 Test-first sequence
 
 `server/tests/test_mtls.py` was written first and failed because
 `server.native.tls` did not exist; the CLI test then failed because
@@ -1873,7 +1873,7 @@ mismatch, the CLI without key logging/overwrite refusal/`--force`, and a real
 `sdcal_replica --config ... --id n0` process requiring client certificates
 over HTTPS.
 
-### Verification
+### 🧪 Verification
 
 ```bash
 /tmp/opencode/sdcal-venv/bin/python -B -m pytest server/tests/test_mtls.py \
@@ -1887,7 +1887,7 @@ process test passed with mTLS required; no private key material appeared in
 captured process output. No private keys or generated certificate material
 were added to Git.
 
-### Acceptance column
+### 🧪 Acceptance column
 
 - Valid CA accepted; unknown CA, missing client cert, expired cert and SAN
   mismatch rejected: passed.
@@ -1896,21 +1896,21 @@ were added to Git.
   committed).
 - `sdcalctl gen-certs`: passed.
 
-### Open issues
+### 📌 Open issues
 
 - Full multi-host certificate distribution and rotation commands are part of
   T15/T19; the reusable reissue helper and `--force` option are in place.
 
-### Commits
+### 📘 Commits
 
 - `feat: mutual TLS between replicas with project CA`
 
-## T15 — sdcalctl operator CLI
+## 📌 T15 — sdcalctl operator CLI
 
 Date: 2026-12-18
 Branch: `main`, after T14 (`d2ceca8`)
 
-### Changes
+### 📘 Changes
 
 - Added `server/native/ctl.py` with:
   - `validate_cluster`: requires 5 replicas (`n0..n4`), 3 APIs, project CA,
@@ -1939,7 +1939,7 @@ Branch: `main`, after T14 (`d2ceca8`)
   entrypoints can load `cluster.yaml`. `docker_run_command` uses the image
   entrypoint and passes `--config PATH --id nX`.
 
-### Test-first sequence
+### 🧪 Test-first sequence
 
 `server/tests/test_sdcalctl.py` was written first and failed collection with
 `ModuleNotFoundError: server.native.ctl`. After the initial module passed,
@@ -1951,7 +1951,7 @@ secret-free rendering, status aggregation/formatting, follower-first dry-run
 and executed rolling restart, quorum-loss refusal, probe statistics/profile
 thresholds and CLI error exits.
 
-### Verification
+### 🧪 Verification
 
 ```bash
 /tmp/opencode/sdcal-venv/bin/python -B -m pytest \
@@ -1964,7 +1964,7 @@ thresholds and CLI error exits.
 Result: **112 passed**, 0 failed, 0 skipped (one third-party Starlette/httpx
 deprecation warning). Full suite: **469 passed**, 0 failed, 0 skipped.
 
-### Acceptance column
+### 🧪 Acceptance column
 
 - Unit tests with fake process runner and dry-run output: passed.
 - Host-scoped `up`/`down`, restart policy, systemd unit and `docker run`
@@ -1978,7 +1978,7 @@ deprecation warning). Full suite: **469 passed**, 0 failed, 0 skipped.
   (deployment and data-volume mutation scripts are outside this validation
   session; T17/T18 own real environment results).
 
-### Open issues
+### 📌 Open issues
 
 - Native `up` starts recorded processes; durable restart-on-failure for
   native hosts is provided by the rendered systemd unit (Linux) or service
@@ -1986,16 +1986,16 @@ deprecation warning). Full suite: **469 passed**, 0 failed, 0 skipped.
 - T16 still needs to launch the 3 stateless API entries from the same
   `cluster.yaml`.
 
-### Commits
+### 📘 Commits
 
 - `feat: sdcalctl for validate, up, down, status and rolling restart`
 
-## T16 — Multi-host API configuration
+## 🧩 T16 — Multi-host API configuration
 
 Date: 2026-12-18
 Branch: `main`, after T15 (`1638788`)
 
-### Changes
+### 📘 Changes
 
 - Added `ApiConfig` and `api_config_from_cluster` / `api_config_from_args` in
   `server/native/config.py`. An API entry selects its `bind` host/port,
@@ -2023,7 +2023,7 @@ Branch: `main`, after T15 (`1638788`)
   `cluster.yaml` in `README.md` and `deploy/manual-deployment.md`. The
   offline-first UI was not changed.
 
-### Test-first sequence
+### 🧪 Test-first sequence
 
 `server/tests/test_api_config.py` was written first and failed collection
 with `ImportError: cannot import name 'api_config_from_cluster'`. After the
@@ -2033,7 +2033,7 @@ configuration and CLI wiring passed, the load-balancer CLI test failed with
 received 401 responses; loading the internal token file in the replica
 transport fixed it and the test passed.
 
-### Verification
+### 🧪 Verification
 
 ```bash
 /tmp/opencode/sdcal-venv/bin/python -B -m pytest \
@@ -2047,7 +2047,7 @@ transport fixed it and the test passed.
 Result: **131 passed**, 0 failed, 0 skipped (one third-party Starlette/httpx
 warning). Full suite: **479 passed**, 0 failed, 0 skipped.
 
-### Acceptance column
+### 🧪 Acceptance column
 
 - All 3 stateless APIs run from the same `cluster.yaml` in a real
   local-process integration test: 5 HTTPS replicas and 3 HTTPS APIs from one
@@ -2061,11 +2061,11 @@ warning). Full suite: **479 passed**, 0 failed, 0 skipped.
 - Separate physical hosts for the 3 APIs: **not verified here**; local
   multi-process HTTPS validation only. T17/T18 own cross-host/OS validation.
 
-### Commits
+### 📘 Commits
 
 - `feat: multi-host API configuration`
 
-## T17 — Linux LAN/WAN validation with latency and partitions
+## 🧪 T17 — Linux LAN/WAN validation with latency and partitions
 
 Date: 2026-12-19
 Branch: `main`, after T16 (`87e1960`)
@@ -2081,7 +2081,7 @@ Branch: `main`, after T16 (`87e1960`)
 > present in the current environment; only the recorded values in this log,
 > the runbook and the architecture report remain.
 
-### Changes
+### 📘 Changes
 
 - Added `deploy/validate_multihost.py`, a Linux-only harness that builds real
   host network namespaces under `unshare -Urnm`, a bridge (`sdcal17br`), veth
@@ -2110,7 +2110,7 @@ Branch: `main`, after T16 (`87e1960`)
   CLI dry-run JSON, leader-per-term monitor, quiet-window transition handling
   and prerequisite/environment sanitization.
 
-### Test-first sequence
+### 🧪 Test-first sequence
 
 `server/tests/test_multihost_validation.py` covers the pure validation surface
 before the real namespace matrix: plan/commands, certificates, scenario
@@ -2119,7 +2119,7 @@ the first official LAN run failed on `n3 leader_changes=2`; it reproduced a
 non-term pre-vote local leader-view reset and asserted that term churn still
 fails the window.
 
-### Verification
+### 🧪 Verification
 
 Unit tests:
 
@@ -2198,7 +2198,7 @@ status observed. The leader-per-term monitor recorded zero violations in all
 runs, and all result JSON files were scanned to confirm they contain no
 private keys, certificates or internal tokens.
 
-### Acceptance column
+### 🧪 Acceptance column
 
 - Linux LAN/WAN validation with both distributions, netem loss/latency and
   iptables partitions: passed, commands and results recorded above.
@@ -2211,23 +2211,23 @@ private keys, certificates or internal tokens.
   InstallSnapshot, no duplicate writes): passed in all four cells.
 - Windows local validation is T18 and was **not** run in T17.
 
-### Open issues
+### 📌 Open issues
 
 - The harness requires rootless user/network namespace and `tc`/`iptables`
   privileges; it is intentionally Linux-only and is not run in unit CI.
 - T18 owns Windows/Linux localhost validation; T19 owns the operations runbook
   and failure-model table derived from these results.
 
-### Commits
+### 📘 Commits
 
 - `test: linux lan/wan validation with latency and partitions`
 
-## T18 — Local deployment validation on Windows and Linux
+## 🧪 T18 — Local deployment validation on Windows and Linux
 
 Date: 2026-12-19
 Branch: `main`, after T17 (`e93efec`)
 
-### Changes
+### 📘 Changes
 
 - Added Windows support to the native SQLite database lock in
   `server/native/lock.py`:
@@ -2268,7 +2268,7 @@ Branch: `main`, after T17 (`e93efec`)
   harness. POSIX permission assertions are guarded on Windows; API/replica
   ports are checked closed after cleanup.
 
-### Test-first sequence
+### 🧪 Test-first sequence
 
 The non-integration tests for the `msvcrt` branch, TLS fallback, localhost
 fixture and non-loopback rejection passed before the real harness ran. The
@@ -2280,7 +2280,7 @@ each replica's term under `replicas[leader_id]["term"]`. Added `_leader_term`
 and integration assertions that the initial term is >= 1 and the new term is
 strictly higher; the harness then passed.
 
-### Verification
+### 🧪 Verification
 
 Real Linux localhost harness (5 replicas + 3 HTTPS APIs, native runtime):
 
@@ -2320,7 +2320,7 @@ Unit/integration tests:
 Result: **74 passed**, 0 failed, 0 skipped. Full suite:
 **495 passed**, 0 failed, 0 skipped (one third-party Starlette/httpx warning).
 
-### Acceptance column
+### 🧪 Acceptance column
 
 - Linux localhost 5 replicas + 3 APIs with second-writer refusal, one leader,
   kill/restart recovery, `verify_cluster` pass and loopback-only binds:
@@ -2336,22 +2336,22 @@ Result: **74 passed**, 0 failed, 0 skipped. Full suite:
   native processes, which were used on Linux. Docker deployment scripts and
   data volumes were not touched.
 
-### Open issues
+### 📌 Open issues
 
 - Run `deploy/validate_local.py` on a Windows host (native Python or Docker
   Desktop) and record the result to complete the Windows side of T18.
 - T19 still needs the operations runbook and failure-model table.
 
-### Commits
+### 📘 Commits
 
 - `test: local deployment validation on windows and linux`
 
-## T19 — Multi-host operations runbook and failure model
+## 🛡️ T19 — Multi-host operations runbook and failure model
 
 Date: 2026-12-19
 Branch: `main`, after T18 (`805e52e`) and the shutdown fix (`d76379a`)
 
-### Changes
+### 📘 Changes
 
 - Added `deploy/operations-runbook.md` covering the operations required by
   T19 for the 5-replica / 3-API native deployment:
@@ -2399,7 +2399,7 @@ Branch: `main`, after T18 (`805e52e`) and the shutdown fix (`d76379a`)
   - added regression tests in `test_sdcalctl.py`, `test_sdcald.py` and
     `test_native_replica.py`.
 
-### Test-first sequence
+### 🧪 Test-first sequence
 
 - `server/tests/test_operations_runbook.py` failed with a missing
   `deploy/operations-runbook.md` before the runbook existed; after writing
@@ -2411,7 +2411,7 @@ Branch: `main`, after T18 (`805e52e`) and the shutdown fix (`d76379a`)
   `terminate` while the process is stuck were added in `d76379a` before
   re-running the fixture successfully.
 
-### Verification
+### 🧪 Verification
 
 Operations fixture (`/tmp/opencode/t19_ops.py`, work directory
 `/tmp/opencode/t19-ops`):
@@ -2479,7 +2479,7 @@ Result: **44 passed**, 0 failed, 0 skipped. Full suite:
 **500 passed**, 0 failed, 0 skipped, 1 warning (third-party
 Starlette/httpx deprecation).
 
-### Acceptance column
+### 🧪 Acceptance column
 
 - Operations runbook covers add/replace host, backup/restore from one
   replica's snapshot, rolling upgrade, certificate rotation, `/metrics`
@@ -2503,7 +2503,7 @@ Starlette/httpx deprecation).
 - Data volumes and deployment scripts were not mutated; all fixture
   processes were cleaned up with `sdcalctl down`.
 
-### Open issues
+### 📌 Open issues
 
 - Run the operations fixture/runbook on a Windows host and a Docker
   deployment when available to close those verification gaps.
@@ -2514,17 +2514,17 @@ Starlette/httpx deprecation).
 - There is no standalone CLI helper for rotating a single API leaf
   certificate; full CA rotation reissues API leaves.
 
-### Commits
+### 📘 Commits
 
 - `fix: bound graceful shutdown for safe rolling operations` (`d76379a`)
 - `docs: multi-host operations runbook and failure model`
 
-## T20 — Security hardening and encryption at rest
+## 🔐 T20 — Security hardening and encryption at rest
 
 Date: 2026-12-20
 Branch: `main` at `4e9a040` plus uncommitted security changes
 
-### Scope
+### 📘 Scope
 
 - **Encryption at rest.** Added `pkg/security.py` with AES-256-GCM
   (`SDCE1` binary prefix, `enc:v1:` text prefix), random 96-bit nonces,
@@ -2572,7 +2572,7 @@ Branch: `main` at `4e9a040` plus uncommitted security changes
   defaults, encryption keys, backup/restore key handling and CA-key
   distribution.
 
-### Test-first sequence
+### 🧪 Test-first sequence
 
 - Added `server/tests/test_encryption.py` covering authenticated encryption,
   key permissions, Raft log/snapshot at-rest encryption, legacy plaintext
@@ -2592,7 +2592,7 @@ Branch: `main` at `4e9a040` plus uncommitted security changes
   T21 delivery suite is **541 passed** (519 non-integration + 22 integration)
   after `b0ee798` added the calendar share invitation tests.
 
-### Not executed here
+### 📌 Not executed here
 
 - Docker build/run and `deploy/up-native.sh` against real containers were not
   run; only the script behaviour was exercised with the fake Docker/curl
@@ -2600,12 +2600,12 @@ Branch: `main` at `4e9a040` plus uncommitted security changes
   `validate_multihost.py`) and chaos scripts were not re-run. Data volumes
   and real data were not touched.
 
-## T21 — Architecture report, strict placement, quorum-confirmed reads and two-host-loss
+## 🧩 T21 — Architecture report, strict placement, quorum-confirmed reads and two-host-loss
 
 Date: 2026-12-27 (evidence 2026-12-28 UTC)
 Branch: `main` fast-forwarded to `b0ee798` plus uncommitted delivery changes
 
-### Changes
+### 📘 Changes
 
 - **Architecture report without Ray** (`docs/ARCHITECTURE_REPORT.md`, Spanish):
   five required sections — service and guarantees, architecture without Ray,
@@ -2657,7 +2657,7 @@ Branch: `main` fast-forwarded to `b0ee798` plus uncommitted delivery changes
   declared dependency; metrics sample lists are unbounded in memory; raw
   T17/T19 artifacts are absent and only the recorded results remain.
 
-### Verification
+### 🧪 Verification
 
 - `/tmp/opencode/sdcal-venv/bin/python -m pytest -m "not integration"`:
   **519 passed**, 22 deselected (1 third-party Starlette/httpx warning).
@@ -2672,7 +2672,7 @@ Branch: `main` fast-forwarded to `b0ee798` plus uncommitted delivery changes
 - Not executed: the full T17/T19 campaigns again; T17/T19/T20 results remain
   historical records.
 
-### Open issues
+### 📌 Open issues
 
 - The five logical nodes and three API labels still run on one Linux physical
   host; physical-host failure tolerance is not claimed. No physical LAN/WAN

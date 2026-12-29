@@ -1,4 +1,4 @@
-# Deploy SD Calendar
+# 📌 Deploy SD Calendar
 
 This guide covers running SD Calendar with Docker. The native deployment has
 no Ray dependency: 5 Raft replica containers store the state and 3 stateless
@@ -188,7 +188,7 @@ and the T17 failure-model table), follow
 Replica port `8090` is only reachable on the internal Docker network, but not
 every endpoint on it requires a shared secret.
 
-### Replica HTTP endpoints
+### 🔐 Replica HTTP endpoints
 
 | Endpoint | Authentication |
 | --- | --- |
@@ -202,7 +202,7 @@ development mode disables the token check on protected replica endpoints and
 must not be used in a deployment. `sdcalctl status` and the cluster facade
 read `/status` with the token configured by `cluster.yaml`.
 
-### API HTTP endpoints
+### 🔐 API HTTP endpoints
 
 API containers publish ports `8081`–`8083`. Route authentication is separate
 from the replica shared secret:
@@ -212,7 +212,7 @@ from the replica shared secret:
 | `GET /health`, `GET /ready`, `POST /v1/auth/register`, `POST /v1/auth/login` | Public (no bearer token). Register/login and `/ready` require `SDCAL_AUTH_SECRET`; register/login are rate-limited. `/ready` also requires a leader with quorum in cluster mode. |
 | `GET /v1/auth/me`, `GET /v1/users/search`, `POST /v1/users/validate`, `POST /v1/keys`, `POST /v1/commands`, `POST /v1/command`, `GET /v1/status`, `GET /v1/kv/{key}`, `GET /v1/availability`, `GET /v1/conflicts`, `GET /v1/sync` | Require `Authorization: Bearer <token>` issued by login/register or configured through `SDCAL_API_TOKENS`. In cluster mode, state-dependent lookups that consult the leader (`GET /v1/kv/{key}`, `/v1/availability`, `/v1/conflicts`, `/v1/sync`, `GET /v1/users/search`, `POST /v1/users/validate`, and checks before writes) answer 503 when no confirmed-quorum leader exists; `GET /v1/auth/me` only validates the Bearer token and `GET /v1/status` returns aggregated status (including `quorum_available`) without requiring quorum. `POST /v1/keys` registers the authenticated user's Ed25519 device public key (`key_id` and hex `public_key`); once a user has a registered key, commands for that user must carry a valid signature from that key. `GET /docs`, `GET /redoc` and `GET /openapi.json` are disabled (404). |
 
-### Additional API hardening
+### 🔌 Additional API hardening
 
 - Every HTTP response includes `X-Content-Type-Options: nosniff`,
   `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`,

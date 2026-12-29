@@ -1,4 +1,4 @@
-# Operations runbook (multi-host native deployment)
+# 🧩 Operations runbook (multi-host native deployment)
 
 This runbook covers routine operations for the 5-replica / 3-API native
 deployment defined by `cluster.yaml`. It complements
@@ -27,7 +27,7 @@ CA=certs/ca.crt
 INTERNAL_TOKEN_FILE=secrets/internal-token
 ```
 
-## Safety rules
+## 🛡️ Safety rules
 
 - Keep the five stable replica IDs `n0..n4`; there is no membership-change
   command. Replacing a host moves a replica ID, it does not add a sixth node.
@@ -72,7 +72,7 @@ INTERNAL_TOKEN_FILE=secrets/internal-token
   do not copy it to runtime hosts (replicas and APIs only need the CA
   certificate and their own leaf key).
 
-## Preflight and starting the cluster
+## 🧩 Preflight and starting the cluster
 
 Create the secret files named by `cluster.yaml` (`auth_secret_file`,
 `internal_token_file`, `api_tokens_file`) first, then generate the project CA
@@ -141,7 +141,7 @@ The response was `{"code":200,"deduplicated":false,"applied_index":1,...}`.
 `client_sent_at`, `payload`) and `$API` is an `https://127.0.0.1:<port>` entry
 from `api-1`..`api-3` with the new CA in `$CA`.
 
-## Strict placement, quorum-confirmed reads and `two-host-loss` evidence
+## 🧩 Strict placement, quorum-confirmed reads and `two-host-loss` evidence
 
 The policy and validation now enforce:
 
@@ -193,7 +193,7 @@ those profiles, not failure of the physical host or behavior of a separate
 physical network; the full analysis and 10-field experimental record are in
 the [`docs/ARCHITECTURE_REPORT.md`](../docs/ARCHITECTURE_REPORT.md) section 5.
 
-## Add or replace a host
+## 🧩 Add or replace a host
 
 T19 executed the replacement of logical host `host-b` holding `n1` with a new
 logical host `host-f` and an empty data directory. The replica ID stays `n1`;
@@ -257,7 +257,7 @@ Warnings specific to host replacement:
   fine because the new replica receives state through Raft; a host restored
   from a backup must also receive that backup's encryption key file.
 
-## Backup and restore from one replica snapshot
+## 💾 Backup and restore from one replica snapshot
 
 T19 took a snapshot on follower `n4`, made an online SQLite backup, wrote two
 more events while `n4` was stopped, restored `n4` from the backup, and verified
@@ -366,7 +366,7 @@ Notes and limits:
 - Do not restore a snapshot while the replica process is running or when a
   majority is already unavailable; writes cannot commit without quorum.
 
-## Rolling upgrade
+## 🛠️ Rolling upgrade
 
 Use `sdcalctl rolling-restart` one host at a time after placing the new
 replica code on that host. It refuses to restart a replica when removing it
@@ -402,9 +402,9 @@ Operational notes:
   restarted replica could start while the old process still held `n*.db.lock`
   and fail with `database is already locked`.
 
-## Certificate rotation
+## 🔐 Certificate rotation
 
-### Routine leaf certificate renewal under the same CA
+### 🔐 Routine leaf certificate renewal under the same CA
 
 Reissue one replica leaf certificate under the existing project CA, then
 rolling-restart that replica's host so the process loads the new leaf. The
@@ -432,7 +432,7 @@ was unchanged. Other replicas and APIs trust the same CA, so only the rotated
 replica needed restarting. There is no standalone CLI helper for rotating one
 API leaf; full CA rotation below reissues API leaves too.
 
-### Full project CA rotation (planned downtime)
+### 🛠️ Full project CA rotation (planned downtime)
 
 This replaces the CA certificate/key and every replica/API leaf certificate.
 All APIs and replicas must be stopped first so no process keeps using the old
@@ -470,7 +470,7 @@ returned `applied_index: 5` and status showed all five replicas at
 `leader=n4`, `alive=5/5`, `quorum=yes`. Update client trust stores to the new
 CA before sending traffic; old certificates are no longer valid.
 
-## Monitoring with `/metrics`
+## 🛠️ Monitoring with `/metrics`
 
 `GET /metrics` on a replica requires mTLS and `X-SDCAL-Internal-Token`. The
 fixture called it on the leader with `n0`'s client certificate and token
@@ -528,7 +528,7 @@ accompanied by term/leader churn or API timeouts. Use `sdcalctl status` for the
 leader/term/`alive`/quorum summary and the two probes below to distinguish
 network loss from a dead process.
 
-## Failure model (T17 results)
+## 🛡️ Failure model (T17 results)
 
 The table below is the operational failure model from the official T17 matrix:
 four full-duration runs on Linux network namespaces with `tc netem` and
@@ -569,7 +569,7 @@ host that runs all logical hosts. Network faults are symmetric in the model:
 timeouts bound requests, and healed partitions rejoin through normal Raft
 catch-up or `InstallSnapshot`.
 
-## Commands not executed in T19
+## 🔌 Commands not executed in T19
 
 These commands are explicitly **not executed / blocked** in this environment
 and are not claimed as validated by T19:
@@ -590,7 +590,7 @@ with `unshare -Urnm`, `tc netem` and `iptables` for the new `two-host-loss`
 scenario on distribution `1-1-1-1-1` in LAN and WAN; see
 [strict placement and `two-host-loss` evidence](#strict-placement-quorum-confirmed-reads-and-two-host-loss-evidence).
 
-## Verification record
+## 🧪 Verification record
 
 T19 execution evidence is the operations fixture's recorded command/output log
 (`/tmp/opencode/t19-ops/evidence.log` in the implementing environment; that
