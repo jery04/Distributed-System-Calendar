@@ -44,6 +44,8 @@ if [ "$APIS" -lt 1 ]; then
 fi
 
 log() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
+# Describe what log does.
+# 0. Execute the function flow
 
 if [ -z "${SDCAL_AUTH_SECRET:-}" ] || [ "${#SDCAL_AUTH_SECRET}" -lt 32 ]; then
   printf 'FALLO: configura SDCAL_AUTH_SECRET con al menos 32 caracteres\n' >&2
@@ -88,6 +90,8 @@ PY
 
 UP_SUCCEEDED=0
 cleanup_partial() {
+# Describe what cleanup_partial does.
+# 0. Execute the function flow
   if [ "$UP_SUCCEEDED" = "1" ]; then
     return
   fi

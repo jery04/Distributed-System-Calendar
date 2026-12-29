@@ -1,3 +1,7 @@
+/**
+ * UserStorage script.
+ * Provides implementation and supporting behavior for the project.
+ */
 type UserStorage = Pick<Storage, "getItem" | "key" | "length" | "removeItem" | "setItem">;
 
 const USER_DATA_PREFIXES = [
@@ -11,6 +15,12 @@ const OUTBOX_KEY = "sd-calendar-outbox";
 const DEVICE_KEYS_KEY = "sd-calendar-device-keys";
 const CURSOR_PREFIX = "sd-calendar-sync-cursor:";
 const SESSION_KEY = "sd-calendar-session";
+
+/**
+
+ * Describe what clearUserLocalData function does.
+
+ */
 
 export function clearUserLocalData(user: string, storage: UserStorage = localStorage) {
   for (const prefix of USER_DATA_PREFIXES) {

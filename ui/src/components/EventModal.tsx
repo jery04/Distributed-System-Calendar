@@ -1,6 +1,16 @@
-import { useEffect, useState } from "react";
-import { AlertTriangle, CalendarPlus, Check, MapPin, Plus, Search, User, UserPlus, Users, X } from "lucide-react";
-import type { CustomCalendar, GroupEvent } from "../types/protocol";
+/**
+ * EventModal script.
+ * Provides implementation and supporting behavior for the project.
+ */
+import { useEffect, useState } from "react";  // Imports implementation dependencies
+import { AlertTriangle, CalendarPlus, Check, MapPin, Plus, Search, User, UserPlus, Users, X } from "lucide-react";  // Imports implementation dependencies
+import type { CustomCalendar, GroupEvent } from "../types/protocol";  // Imports implementation dependencies
+
+/**
+
+ * Describe what defaultLocalTime function does.
+
+ */
 
 function defaultLocalTime(hourOffset: number) {
   const date = new Date();
@@ -31,11 +41,23 @@ interface Props {
   onSaveGroup: (event: { title: string; description: string; location: string; start: string; end: string; calendar_id?: string; participants: { user_id: string; role: "REQUIRED" | "OPTIONAL" }[]; rule: "ALL" | "MAJORITY" | "QUORUM" | "ORGANIZER"; quorum: number }, existing?: GroupEvent) => void;
 }
 
+/**
+
+ * Describe what inputDateTime function does.
+
+ */
+
 function inputDateTime(value?: string) {
   if (!value) return "";
   const date = new Date(value.replace(" ", "T"));
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}T${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
+
+/**
+
+ * Describe what initialCustomCalendarId function does.
+
+ */
 
 function initialCustomCalendarId(event: GroupEvent | null, customCalendars: CustomCalendar[]) {
   const calendarId = event?.payload.calendar_id;
@@ -44,6 +66,12 @@ function initialCustomCalendarId(event: GroupEvent | null, customCalendars: Cust
   }
   return "";
 }
+
+/**
+
+ * Describe what EventModal function does.
+
+ */
 
 export function EventModal(props: Props) {
   const [tab, setTab] = useState<"personal" | "group">("personal");

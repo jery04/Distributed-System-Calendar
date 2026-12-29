@@ -1,4 +1,8 @@
-import type { Envelope, CommandResponse, SyncPage } from "../types/protocol";
+/**
+ * Api script.
+ * Provides implementation and supporting behavior for the project.
+ */
+import type { Envelope, CommandResponse, SyncPage } from "../types/protocol";  // Imports implementation dependencies
 
 // The reference deployment exposes three stateless APIs. The Vite dev/preview
 // proxy serves them under /api/1..3 (same origin), so the UI can fail over
@@ -14,6 +18,12 @@ const API_BASES = CONFIGURED_API_BASES.length > 0
 const REQUEST_TIMEOUT_MS = 8000;
 let activeApiIndex = 0;
 
+/**
+
+ * Describe what fetchWithTimeout function does.
+
+ */
+
 async function fetchWithTimeout(base: string, path: string, init: RequestInit): Promise<Response> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -23,6 +33,12 @@ async function fetchWithTimeout(base: string, path: string, init: RequestInit): 
     window.clearTimeout(timer);
   }
 }
+
+/**
+
+ * Describe what apiFetch function does.
+
+ */
 
 async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
   let lastResponse: Response | undefined;
@@ -55,6 +71,12 @@ export interface AuthSession {
   token_type: "bearer";
 }
 
+/**
+
+ * Describe what ApiError class does.
+
+ */
+
 export class ApiError extends Error {
   status: number;
 
@@ -65,6 +87,12 @@ export class ApiError extends Error {
   }
 }
 
+/**
+
+ * Describe what readJson function does.
+
+ */
+
 async function readJson(response: Response): Promise<unknown> {
   try {
     return await response.json();
@@ -72,6 +100,12 @@ async function readJson(response: Response): Promise<unknown> {
     return undefined;
   }
 }
+
+/**
+
+ * Describe what authRequest function does.
+
+ */
 
 async function authRequest(path: string, user_id: string, password: string): Promise<AuthSession> {
   const response = await apiFetch(`/v1/auth/${path}`, {
@@ -103,13 +137,31 @@ async function authRequest(path: string, user_id: string, password: string): Pro
   return { user_id: data.user_id, access_token: data.access_token, token_type: "bearer" };
 }
 
+/**
+
+ * Describe what register function does.
+
+ */
+
 export function register(user_id: string, password: string): Promise<AuthSession> {
   return authRequest("register", user_id, password);
 }
 
+/**
+
+ * Describe what login function does.
+
+ */
+
 export function login(user_id: string, password: string): Promise<AuthSession> {
   return authRequest("login", user_id, password);
 }
+
+/**
+
+ * Describe what validateSession function does.
+
+ */
 
 export async function validateSession(token: string): Promise<string> {
   const response = await apiFetch(`/v1/auth/me`, {
@@ -130,6 +182,12 @@ export async function validateSession(token: string): Promise<string> {
   return data.user_id;
 }
 
+/**
+
+ * Describe what validateUser function does.
+
+ */
+
 export async function validateUser(user_id: string, token: string): Promise<boolean> {
   const response = await apiFetch(`/v1/users/validate`, {
     method: "POST",
@@ -146,6 +204,12 @@ export async function validateUser(user_id: string, token: string): Promise<bool
   return data.exists;
 }
 
+/**
+
+ * Describe what searchUsers function does.
+
+ */
+
 export async function searchUsers(query: string, token: string): Promise<string[]> {
   const params = new URLSearchParams({ q: query });
   const response = await apiFetch(`/v1/users/search?${params}`, {
@@ -161,10 +225,22 @@ export async function searchUsers(query: string, token: string): Promise<string[
   return data.users;
 }
 
+/**
+
+ * Describe what authHeaders function does.
+
+ */
+
 function authHeaders(token: string): HeadersInit {
   if (!token.trim()) throw new Error("Configura el token Bearer de este usuario");
   return { Authorization: `Bearer ${token.trim()}` };
 }
+
+/**
+
+ * Describe what registerDeviceKey function does.
+
+ */
 
 export async function registerDeviceKey(token: string, keyId: string, publicKey: string): Promise<void> {
   const response = await apiFetch(`/v1/keys`, {
@@ -177,6 +253,12 @@ export async function registerDeviceKey(token: string, keyId: string, publicKey:
     throw new Error(data?.detail?.reason ?? `No se pudo registrar la clave del dispositivo (HTTP ${response.status}).`);
   }
 }
+
+/**
+
+ * Describe what applyCommand function does.
+
+ */
 
 export async function applyCommand(command: Envelope, token: string): Promise<CommandResponse> {
   const response = await apiFetch(`/v1/commands`, {
@@ -207,6 +289,12 @@ export async function applyCommand(command: Envelope, token: string): Promise<Co
   return data as CommandResponse;
 }
 
+/**
+
+ * Describe what sync function does.
+
+ */
+
 export async function sync(
   token: string,
   since = 0,
@@ -224,6 +312,12 @@ export async function sync(
   if (!response.ok) throw new Error(`Sync failed: ${response.status}`);
   return await response.json() as SyncPage;
 }
+
+/**
+
+ * Describe what availability function does.
+
+ */
 
 export async function availability(
   users: string[],
@@ -243,6 +337,12 @@ export async function availability(
   if (!response.ok) throw new Error(`Availability failed: ${response.status}`);
   return await response.json() as { users: Record<string, "busy" | "available">; as_of: number };
 }
+
+/**
+
+ * Describe what getStatus function does.
+
+ */
 
 export async function getStatus(token: string) {
   const [statusResponse, healthResponse] = await Promise.all([

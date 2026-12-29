@@ -1,3 +1,7 @@
+/**
+ * TimeFormat script.
+ * Provides implementation and supporting behavior for the project.
+ */
 export function formatAmPmTime(date: Date) {
   const hours = date.getHours();
   const minutes = date.getMinutes();

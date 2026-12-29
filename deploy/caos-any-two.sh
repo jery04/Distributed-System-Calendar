@@ -8,7 +8,11 @@ REPLICAS="${SDCAL_REPLICAS:-5}"
 APIS="${SDCAL_APIS:-3}"
 
 log() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
+# Describe what log does.
+# 0. Execute the function flow
 fail() { printf '\033[31mFALLO: %s\033[0m\n' "$*" >&2; exit 1; }
+# Describe what fail does.
+# 0. Execute the function flow
 
 [ "$REPLICAS" = "5" ] || fail "la prueba requiere exactamente 5 réplicas"
 [ "$APIS" = "3" ] || fail "la prueba requiere exactamente 3 APIs"
@@ -28,6 +32,8 @@ for index in $(seq 1 "$APIS"); do
 done
 
 restore_all() {
+# Describe what restore_all does.
+# 0. Execute the function flow
   for container in "${CONTAINERS[@]}"; do
     docker start "$container" >/dev/null 2>&1 || true
   done
@@ -35,20 +41,34 @@ restore_all() {
 trap restore_all EXIT
 
 status_json() {
+# Describe what status_json does.
+# 0. Execute the function flow
   curl -fsS -H "$AUTH_HEADER" "$API_URL/v1/status"
 }
 replica_count() {
+# Describe what replica_count does.
+# 0. Execute the function flow
   status_json | python3 -c 'import json,sys; print(json.load(sys.stdin).get("alive_replicas", 0))' 2>/dev/null
 }
 leader_count() {
+# Describe what leader_count does.
+# 0. Execute the function flow
   status_json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(sum(r.get("role") == "leader" for r in d.get("replicas", {}).values()))' 2>/dev/null
 }
 have_replicas() { [ "$(replica_count)" = "$1" ]; }
+# Describe what have_replicas does.
+# 0. Execute the function flow
 have_single_leader() { [ "$(leader_count)" = "1" ]; }
+# Describe what have_single_leader does.
+# 0. Execute the function flow
 ready() {
+# Describe what ready does.
+# 0. Execute the function flow
   curl -fsS "$API_URL/ready" >/dev/null
 }
 wait_for() {
+# Describe what wait_for does.
+# 0. Execute the function flow
   local timeout="$1"
   shift
   local deadline=$(( $(date +%s) + timeout ))
@@ -61,6 +81,8 @@ wait_for() {
   return 1
 }
 choose_api() {
+# Describe what choose_api does.
+# 0. Execute the function flow
   local first="$1"
   local second="$2"
   for index in $(seq 1 "$APIS"); do
@@ -73,6 +95,8 @@ choose_api() {
   return 1
 }
 expected_replicas() {
+# Describe what expected_replicas does.
+# 0. Execute the function flow
   local first="$1"
   local second="$2"
   local down=0
@@ -81,6 +105,8 @@ expected_replicas() {
   echo $((REPLICAS - down))
 }
 verify_event_sync() {
+# Describe what verify_event_sync does.
+# 0. Execute the function flow
   local uid="$1"
   local response
   response="$(curl -fsS -H "$AUTH_HEADER" \
@@ -90,6 +116,8 @@ verify_event_sync() {
     "$uid"
 }
 send_command() {
+# Describe what send_command does.
+# 0. Execute the function flow
   local pair_number="$1"
   local suffix="$2"
   local type="$3"
@@ -131,6 +159,8 @@ if sys.argv[1] == "deduplicated":
     assert d.get("deduplicated") is True, d' "$expected_dedup"
 }
 write_and_check() {
+# Describe what write_and_check does.
+# 0. Execute the function flow
   local pair_number="$1"
   local uid="alice:${RUN_ID}-${pair_number}"
   local group_uid="${uid}-group"

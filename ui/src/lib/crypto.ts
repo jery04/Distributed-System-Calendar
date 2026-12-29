@@ -1,7 +1,11 @@
-import * as ed from "@noble/ed25519";
-import { sha512 } from "@noble/hashes/sha2.js";
-import { canonicalJson } from "./canonical";
-import type { Envelope, EnvelopeType } from "../types/protocol";
+/**
+ * Crypto script.
+ * Provides implementation and supporting behavior for the project.
+ */
+import * as ed from "@noble/ed25519";  // Imports implementation dependencies
+import { sha512 } from "@noble/hashes/sha2.js";  // Imports implementation dependencies
+import { canonicalJson } from "./canonical";  // Imports implementation dependencies
+import type { Envelope, EnvelopeType } from "../types/protocol";  // Imports implementation dependencies
 
 ed.etc.sha512Sync = (...messages) =>
   sha512(ed.etc.concatBytes(...messages));
@@ -13,6 +17,12 @@ interface DeviceKey {
   privateKey: string;
   keyId: string;
 }
+
+/**
+
+ * Describe what readDeviceKeys function does.
+
+ */
 
 function readDeviceKeys(): Record<string, DeviceKey> {
   const stored = localStorage.getItem("sd-calendar-device-keys");
@@ -28,6 +38,12 @@ function readDeviceKeys(): Record<string, DeviceKey> {
   }
 }
 
+/**
+
+ * Describe what isValidDeviceKey function does.
+
+ */
+
 function isValidDeviceKey(value: DeviceKey | undefined): value is DeviceKey {
   return (
     typeof value?.privateKey === "string" &&
@@ -35,6 +51,12 @@ function isValidDeviceKey(value: DeviceKey | undefined): value is DeviceKey {
     typeof value.keyId === "string"
   );
 }
+
+/**
+
+ * Describe what ensureDeviceKeys function does.
+
+ */
 
 export function ensureDeviceKeys(senderId?: string): Record<string, DeviceKey> {
   const keys = readDeviceKeys();
@@ -52,6 +74,12 @@ export function ensureDeviceKeys(senderId?: string): Record<string, DeviceKey> {
   }
   return keys;
 }
+
+/**
+
+ * Describe what signEnvelope function does.
+
+ */
 
 export async function signEnvelope(envelope: Omit<Envelope, "signature">): Promise<Envelope> {
   const keys = ensureDeviceKeys(envelope.sender_id);
@@ -75,13 +103,31 @@ export async function signEnvelope(envelope: Omit<Envelope, "signature">): Promi
   return { ...envelope, signature: toHex(signature) };
 }
 
+/**
+
+ * Describe what toHex function does.
+
+ */
+
 export function toHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/**
+
+ * Describe what keyIdFor function does.
+
+ */
+
 export function keyIdFor(user: string): string {
   return ensureDeviceKeys(user)[user].keyId;
 }
+
+/**
+
+ * Describe what devicePublicKeyFor function does.
+
+ */
 
 export function devicePublicKeyFor(user: string): string {
   return ensureDeviceKeys(user)[user].publicKey;

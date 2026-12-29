@@ -1,6 +1,10 @@
-import { useEffect, useRef, useState } from "react";
-import { Search, UserPlus, X } from "lucide-react";
-import type { CalendarSharePermission, SharedCalendarId } from "../types/protocol";
+/**
+ * ShareCalendarModal script.
+ * Provides implementation and supporting behavior for the project.
+ */
+import { useEffect, useRef, useState } from "react";  // Imports implementation dependencies
+import { Search, UserPlus, X } from "lucide-react";  // Imports implementation dependencies
+import type { CalendarSharePermission, SharedCalendarId } from "../types/protocol";  // Imports implementation dependencies
 
 interface Props {
   open: boolean;
@@ -15,6 +19,12 @@ interface Props {
   onClose: () => void;
   onSave: (users: string[], permissions: Record<string, CalendarSharePermission>) => void;
 }
+
+/**
+
+ * Describe what ShareCalendarModal function does.
+
+ */
 
 export function ShareCalendarModal(props: Props) {
   const [query, setQuery] = useState("");

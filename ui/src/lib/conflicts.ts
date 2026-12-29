@@ -1,9 +1,19 @@
-import type { GroupEvent } from "../types/protocol";
+/**
+ * Conflicts script.
+ * Provides implementation and supporting behavior for the project.
+ */
+import type { GroupEvent } from "../types/protocol";  // Imports implementation dependencies
 
 function timestamp(value: string): number | null {
   const parsed = Date.parse(value.replace(" ", "T"));
   return Number.isNaN(parsed) ? null : parsed;
 }
+
+/**
+
+ * Describe what overlaps function does.
+
+ */
 
 export function overlaps(startA: string, endA: string, startB: string, endB: string) {
   const aStart = timestamp(startA);
@@ -15,6 +25,12 @@ export function overlaps(startA: string, endA: string, startB: string, endB: str
   }
   return aStart < bEnd && bStart < aEnd;
 }
+
+/**
+
+ * Describe what localConflict function does.
+
+ */
 
 export function localConflict(event: GroupEvent, personalEvents: GroupEvent[]) {
   const a = event.payload;

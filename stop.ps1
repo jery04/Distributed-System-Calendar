@@ -1,3 +1,7 @@
+<#
+Stop script.
+Provides implementation and supporting behavior for the project.
+#>
 $ErrorActionPreference = "Stop"
 
 Push-Location $PSScriptRoot

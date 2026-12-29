@@ -26,8 +26,12 @@ sys.exit(0 if os.environ["SDCAL_DEMO_TOKEN"] in tokens else 1)
 fi
 
 log() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
+# Describe what log does.
+# 0. Execute the function flow
 
 cleanup() { "$ROOT/deploy/down.sh" >/dev/null 2>&1 || true; }
+# Describe what cleanup does.
+# 0. Execute the function flow
 trap cleanup EXIT
 
 "$ROOT/deploy/up-native.sh"

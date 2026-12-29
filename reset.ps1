@@ -1,3 +1,7 @@
+<#
+Reset script.
+Provides implementation and supporting behavior for the project.
+#>
 $ErrorActionPreference = "Stop"
 
 $confirmation = Read-Host "Esto eliminara permanentemente los datos del calendario. Escribe BORRAR para continuar"

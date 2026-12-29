@@ -7,6 +7,8 @@ APIS="${SDCAL_APIS:-3}"
 REPLICAS="${SDCAL_REPLICAS:-5}"
 
 log() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
+# Describe what log does.
+# 0. Execute the function flow
 
 log "deteniendo contenedores"
 docker rm -f $(seq -f 'sdcal-api-%g' 1 "$APIS") >/dev/null 2>&1 || true

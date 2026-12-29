@@ -1,5 +1,9 @@
-import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, LogOut, Menu, Moon, Sun } from "lucide-react";
+/**
+ * TopBar script.
+ * Provides implementation and supporting behavior for the project.
+ */
+import { useEffect, useRef, useState } from "react";  // Imports implementation dependencies
+import { ChevronDown, ChevronLeft, ChevronRight, LogOut, Menu, Moon, Sun } from "lucide-react";  // Imports implementation dependencies
 
 interface Props {
   user: string;
@@ -16,6 +20,12 @@ interface Props {
   onMenu: () => void;
   onTheme: () => void;
 }
+
+/**
+
+ * Describe what TopBar function does.
+
+ */
 
 export function TopBar(props: Props) {
   const [accountOpen, setAccountOpen] = useState(false);

@@ -7,27 +7,27 @@ then verifies exclusive SQLite locking, leader election, a real replica kill
 and restart from its database, and ``deploy/verify_cluster.py --config``.
 """
 
-import argparse
-import ipaddress
-import json
-import os
-import platform
-import secrets
-import signal
-import socket
-import sqlite3
-import ssl
-import subprocess
-import sys
-import tempfile
-import time
-import urllib.error
-import urllib.request
-from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+import argparse  # Imports argparse for implementation support
+import ipaddress  # Imports ipaddress for implementation support
+import json  # Imports json for implementation support
+import os  # Imports os for implementation support
+import platform  # Imports platform for implementation support
+import secrets  # Imports secrets for implementation support
+import signal  # Imports signal for implementation support
+import socket  # Imports socket for implementation support
+import sqlite3  # Imports sqlite3 for implementation support
+import ssl  # Imports ssl for implementation support
+import subprocess  # Imports subprocess for implementation support
+import sys  # Imports sys for implementation support
+import tempfile  # Imports tempfile for implementation support
+import time  # Imports time for implementation support
+import urllib.error  # Imports urllib.error for implementation support
+import urllib.request  # Imports urllib.request for implementation support
+from datetime import datetime, timezone  # Imports datetime, timezone from datetime for implementation support
+from pathlib import Path  # Imports Path from pathlib for implementation support
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple  # Imports Any, Callable, Dict, List, Optional, Sequence, Tuple from typing for implementation support
 
-import yaml
+import yaml  # Imports yaml for implementation support
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -49,17 +49,23 @@ class LocalValidationError(RuntimeError):
 
 def sanitized_environment() -> Dict[str, str]:
     """Return a copy of the environment without ambient SDCAL overrides."""
+    # 0. Update or initialize state
     env = dict(os.environ)
+    # 1. Iterate through the items
     for name in list(env):
         if name.upper().startswith("SDCAL_"):
             env.pop(name, None)
+    # 2. Update or initialize state
     env["PYTHONUNBUFFERED"] = "1"
+    # 3. Update or initialize state
     env["PYTHONIOENCODING"] = "utf-8"
+    # 4. Return the prepared result
     return env
 
 
 def free_port(used: Optional[set] = None) -> int:
     """Return an unused TCP port on the loopback interface."""
+    # 0. Repeat while the condition holds
     while True:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
             listener.bind(("127.0.0.1", 0))
@@ -72,8 +78,11 @@ def free_port(used: Optional[set] = None) -> int:
 
 def _write_secret(path: Path, content: str) -> None:
     """Write one generated secret file and restrict it to the current user."""
+    # 0. Execute the operation
     path.parent.mkdir(parents=True, exist_ok=True)
+    # 1. Execute the operation
     path.write_text(content.rstrip("\n") + "\n", encoding="utf-8")
+    # 2. Handle guarded operations and failures
     try:
         path.chmod(0o600)
     except OSError:
@@ -84,18 +93,28 @@ def write_local_cluster(
     workdir: Path,
 ) -> Tuple[Path, ClusterConfig, str]:
     """Write ``host: localhost`` cluster.yaml, certificates and secrets."""
+    # 0. Execute the operation
     workdir.mkdir(parents=True, exist_ok=True)
+    # 1. Update or initialize state
     path = workdir / "cluster.yaml"
+    # 2. Apply conditional handling
     if path.exists():
         raise LocalValidationError(
             f"workdir already contains cluster.yaml: {workdir}"
         )
+    # 3. Update or initialize typed state
     used: set = set()
+    # 4. Update or initialize state
     replica_ports = {node_id: free_port(used) for node_id in REPLICA_IDS}
+    # 5. Update or initialize state
     api_ports = {api_id: free_port(used) for api_id in API_IDS}
+    # 6. Update or initialize state
     secrets_dir = workdir / "secrets"
+    # 7. Update or initialize state
     certs_dir = workdir / "certs"
+    # 8. Execute the operation
     certs_dir.mkdir(parents=True, exist_ok=True)
+    # 9. Update or initialize typed state
     payload: Dict[str, Any] = {
         "profile": "local",
         "internal_token_file": str(secrets_dir / "internal-token"),
@@ -105,6 +124,7 @@ def write_local_cluster(
         "replicas": [],
         "apis": [],
     }
+    # 10. Iterate through the items
     for node_id in REPLICA_IDS:
         port = replica_ports[node_id]
         payload["replicas"].append(
@@ -118,6 +138,7 @@ def write_local_cluster(
                 "tls_key_file": str(certs_dir / f"{node_id}.key"),
             }
         )
+    # 11. Iterate through the items
     for api_id in API_IDS:
         port = api_ports[api_id]
         payload["apis"].append(
@@ -130,29 +151,40 @@ def write_local_cluster(
                 "tls_key_file": str(certs_dir / f"{api_id}.key"),
             }
         )
+    # 12. Execute the operation
     path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    # 13. Update or initialize state
     cluster = load_cluster_config(path)
+    # 14. Execute the operation
     generate_certificates(cluster)
+    # 15. Execute the operation
     _write_secret(
         cluster.internal_token_file,
         "local-validation-internal-token-at-least-32-chars",
     )
+    # 16. Update or initialize state
     token = secrets.token_urlsafe(32)
+    # 17. Execute the operation
     _write_secret(
         cluster.api_tokens_file,
         json.dumps({"alice": token}, sort_keys=True),
     )
+    # 18. Execute the operation
     _write_secret(cluster.auth_secret_file, secrets.token_urlsafe(48))
+    # 19. Return the prepared result
     return path, cluster, token
 
 
 class CommandRecorder:
     """Record sanitized command argv, exit codes and short output tails."""
 
+    # 0. Define a supporting implementation
     def __init__(self) -> None:
         """Initialize an empty command list."""
+        # 0. Update or initialize typed state
         self.records: List[Dict[str, Any]] = []
 
+    # 1. Define a supporting implementation
     def add(
         self,
         argv: Sequence[str],
@@ -164,19 +196,25 @@ class CommandRecorder:
         label: Optional[str] = None,
     ) -> None:
         """Append one sanitized command record."""
+        # 0. Update or initialize typed state
         entry: Dict[str, Any] = {
             "argv": list(argv),
             "returncode": returncode,
             "duration_s": round(duration_s, 3),
         }
+        # 1. Apply conditional handling
         if label:
             entry["label"] = label
+        # 2. Apply conditional handling
         if stdout.strip():
             entry["stdout_tail"] = stdout.strip()[-2000:]
+        # 3. Apply conditional handling
         if stderr.strip():
             entry["stderr_tail"] = stderr.strip()[-2000:]
+        # 4. Execute the operation
         self.records.append(entry)
 
+    # 2. Define a supporting implementation
     def run(
         self,
         argv: Sequence[str],
@@ -186,7 +224,9 @@ class CommandRecorder:
         label: Optional[str] = None,
     ) -> subprocess.CompletedProcess:
         """Run a command and record its result."""
+        # 0. Update or initialize state
         started = time.monotonic()
+        # 1. Update or initialize state
         result = subprocess.run(
             list(argv),
             cwd=REPO_ROOT,
@@ -199,6 +239,7 @@ class CommandRecorder:
             timeout=timeout,
             check=False,
         )
+        # 2. Execute the operation
         self.add(
             argv,
             returncode=result.returncode,
@@ -207,19 +248,25 @@ class CommandRecorder:
             stderr=result.stderr,
             label=label,
         )
+        # 3. Return the prepared result
         return result
 
 
 class JsonHttp:
     """Small stdlib JSON client with explicit TLS and no ambient proxy."""
 
+    # 0. Define a supporting implementation
     def __init__(self, context: Optional[ssl.SSLContext]) -> None:
         """Build an opener using ``context`` for HTTPS requests."""
+        # 0. Update or initialize typed state
         handlers: List[Any] = [urllib.request.ProxyHandler({})]
+        # 1. Apply conditional handling
         if context is not None:
             handlers.append(urllib.request.HTTPSHandler(context=context))
+        # 2. Update or initialize state
         self.opener = urllib.request.build_opener(*handlers)
 
+    # 1. Define a supporting implementation
     def request(
         self,
         url: str,
@@ -231,31 +278,42 @@ class JsonHttp:
         timeout: float = 3.0,
     ) -> Tuple[int, Dict[str, Any]]:
         """Send one request and decode the JSON response object."""
+        # 0. Update or initialize typed state
         headers: Dict[str, str] = {"Accept": "application/json"}
+        # 1. Update or initialize state
         data = None
+        # 2. Apply conditional handling
         if payload is not None:
             data = json.dumps(payload).encode("utf-8")
             headers["Content-Type"] = "application/json"
+        # 3. Apply conditional handling
         if token is not None:
             headers["Authorization"] = f"Bearer {token}"
+        # 4. Apply conditional handling
         if internal_token is not None:
             headers["X-SDCAL-Internal-Token"] = internal_token
+        # 5. Update or initialize state
         request = urllib.request.Request(
             url, data=data, headers=headers, method=method
         )
+        # 6. Use resources within a scoped context
         with self.opener.open(request, timeout=timeout) as response:
             body = response.read().decode("utf-8")
             parsed = json.loads(body) if body else {}
             return int(response.status), parsed
 
+    # 2. Define a supporting implementation
     def get(self, url: str, **kwargs: Any) -> Tuple[int, Dict[str, Any]]:
         """Send a GET request."""
+        # 0. Return the prepared result
         return self.request(url, method="GET", **kwargs)
 
+    # 3. Define a supporting implementation
     def post(
         self, url: str, payload: Dict[str, Any], **kwargs: Any
     ) -> Tuple[int, Dict[str, Any]]:
         """Send a POST request with a JSON body."""
+        # 0. Return the prepared result
         return self.request(url, method="POST", payload=payload, **kwargs)
 
 
@@ -267,8 +325,11 @@ def wait_until(
     interval: float = 0.1,
 ) -> Any:
     """Poll ``predicate`` until it returns truthy or the timeout expires."""
+    # 0. Update or initialize state
     deadline = time.monotonic() + timeout
+    # 1. Update or initialize typed state
     last_error: Optional[BaseException] = None
+    # 2. Repeat while the condition holds
     while time.monotonic() < deadline:
         try:
             value = predicate()
@@ -278,6 +339,7 @@ def wait_until(
             if value:
                 return value
         time.sleep(interval)
+    # 3. Report the error condition
     raise LocalValidationError(
         f"timed out waiting for {description}; last_error={last_error!r}"
     )
@@ -285,16 +347,20 @@ def wait_until(
 
 def _log_tail(path: Path, lines: int = 30) -> str:
     """Return the last lines of a process log for failure diagnostics."""
+    # 0. Handle guarded operations and failures
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
+    # 1. Return the prepared result
     return "\n".join(text.splitlines()[-lines:])
 
 
 def request_command(index: int) -> Dict[str, Any]:
     """Build one valid calendar command with a unique uid/msg_id."""
+    # 0. Update or initialize state
     token = f"01J000000000000000000000{index:02d}"
+    # 1. Return the prepared result
     return {
         "deployment_id": "dep-local",
         "group_id": "team",
@@ -312,8 +378,10 @@ def request_command(index: int) -> Dict[str, Any]:
 
 def _loopback_bind(host: str) -> bool:
     """Return whether a bind host is a loopback address or localhost."""
+    # 0. Apply conditional handling
     if host.strip().lower() == "localhost":
         return True
+    # 1. Handle guarded operations and failures
     try:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
@@ -322,10 +390,13 @@ def _loopback_bind(host: str) -> bool:
 
 def _assert_local_topology(cluster: ClusterConfig) -> None:
     """Require the same cluster.yaml format with localhost placements."""
+    # 0. Apply conditional handling
     if set(cluster.replicas) != set(REPLICA_IDS):
         raise LocalValidationError("cluster must define replicas n0..n4")
+    # 1. Apply conditional handling
     if set(cluster.apis) != set(API_IDS):
         raise LocalValidationError("cluster must define APIs api-1..api-3")
+    # 2. Iterate through the items
     for kind, entries in (
         ("replica", cluster.replicas),
         ("API", cluster.apis),
@@ -352,7 +423,9 @@ def _assert_local_topology(cluster: ClusterConfig) -> None:
 
 def _non_loopback_addresses() -> List[str]:
     """Best-effort list of this host's non-loopback IPv4 addresses."""
+    # 0. Update or initialize typed state
     found: set = set()
+    # 1. Handle guarded operations and failures
     try:
         for info in socket.getaddrinfo(
             socket.gethostname(), None, socket.AF_INET
@@ -366,6 +439,7 @@ def _non_loopback_addresses() -> List[str]:
                 found.add(address)
     except OSError:
         pass
+    # 2. Handle guarded operations and failures
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
             probe.connect(("192.0.2.1", 9))
@@ -375,6 +449,7 @@ def _non_loopback_addresses() -> List[str]:
             found.add(str(parsed))
     except OSError:
         pass
+    # 3. Return the prepared result
     return sorted(found)
 
 
@@ -382,13 +457,16 @@ def _probe_non_loopback_bind(
     cluster: ClusterConfig,
 ) -> Dict[str, Any]:
     """Verify no replica or API listener accepts connections off loopback."""
+    # 0. Update or initialize state
     addresses = _non_loopback_addresses()
+    # 1. Apply conditional handling
     if not addresses:
         return {
             "checked": False,
             "addresses": [],
             "reason": "no non-loopback IPv4 address found",
         }
+    # 2. Update or initialize state
     targets = [
         (spec.id, spec.bind_port)
         for spec in cluster.replicas.values()
@@ -396,7 +474,9 @@ def _probe_non_loopback_bind(
         (spec.id, spec.bind_port)
         for spec in cluster.apis.values()
     ]
+    # 3. Update or initialize state
     probes = []
+    # 4. Iterate through the items
     for address in addresses:
         for entry_id, port in targets:
             connected = False
@@ -422,6 +502,7 @@ def _probe_non_loopback_bind(
                     "error": error,
                 }
             )
+    # 5. Return the prepared result
     return {
         "checked": True,
         "addresses": addresses,
@@ -432,8 +513,11 @@ def _probe_non_loopback_bind(
 
 def _leader_term(status: Dict[str, Any]) -> Optional[int]:
     """Read the leader term from a replica or API status payload."""
+    # 0. Update or initialize state
     leader = status.get("leader_id")
+    # 1. Update or initialize state
     replicas = status.get("replicas")
+    # 2. Apply conditional handling
     if isinstance(leader, str) and isinstance(replicas, dict):
         leader_status = replicas.get(leader)
         if (
@@ -441,9 +525,12 @@ def _leader_term(status: Dict[str, Any]) -> Optional[int]:
             and leader_status.get("term") is not None
         ):
             return int(leader_status["term"])
+    # 3. Update or initialize state
     term = status.get("term")
+    # 4. Apply conditional handling
     if isinstance(term, int) and not isinstance(term, bool):
         return term
+    # 5. Return the prepared result
     return None
 
 
@@ -453,6 +540,7 @@ def _api_status(
     token: str,
 ) -> Tuple[str, Dict[str, Any]]:
     """Query one API's /v1/status until it returns a JSON payload."""
+    # 0. Iterate through the items
     for api_id in sorted(cluster.apis):
         url = cluster.apis[api_id].advertise_url
         try:
@@ -463,6 +551,7 @@ def _api_status(
             continue
         if status_code == 200:
             return api_id, payload
+    # 1. Report the error condition
     raise LocalValidationError("no API returned /v1/status")
 
 
@@ -473,12 +562,16 @@ def _api_kv(
     api_id: str,
 ) -> Dict[str, Any]:
     """Read the authorized key/value snapshot from one API."""
+    # 0. Update or initialize state
     url = cluster.apis[api_id].advertise_url
+    # 1. Update or initialize state
     status_code, payload = api_http.get(f"{url}/v1/kv/*", token=token)
+    # 2. Apply conditional handling
     if status_code != 200:
         raise LocalValidationError(
             f"API {api_id} /v1/kv/* returned HTTP {status_code}"
         )
+    # 3. Return the prepared result
     return payload
 
 
@@ -490,14 +583,18 @@ def _post_command(
     api_id: str = "api-1",
 ) -> Dict[str, Any]:
     """Write one calendar command through an API."""
+    # 0. Update or initialize state
     url = cluster.apis[api_id].advertise_url
+    # 1. Update or initialize state
     status_code, payload = api_http.post(
         f"{url}/v1/commands", command, token=token
     )
+    # 2. Apply conditional handling
     if status_code != 200:
         raise LocalValidationError(
             f"API {api_id} /v1/commands returned HTTP {status_code}: {payload}"
         )
+    # 3. Return the prepared result
     return payload
 
 
@@ -511,13 +608,19 @@ def _wait_all_apis_see(
 ) -> None:
     """Wait until every API serves a snapshot containing ``uid``."""
 
+    # 0. Define a supporting implementation
     def visible() -> bool:
+        """Describe what visible function does.
+        """
+        # 0. Iterate through the items
         for api_id in sorted(cluster.apis):
             snapshot = _api_kv(api_http, cluster, token, api_id)
             if uid not in snapshot.get("events", {}):
                 return False
+        # 1. Return the prepared result
         return True
 
+    # 1. Execute the operation
     wait_until(
         visible,
         timeout=timeout,
@@ -527,6 +630,7 @@ def _wait_all_apis_see(
 
 def _terminate_pid(pid: int, *, force: bool) -> None:
     """Terminate one process by PID on POSIX or Windows."""
+    # 0. Apply conditional handling
     if os.name == "nt":
         os.kill(int(pid), signal.SIGTERM)
     else:
@@ -537,10 +641,12 @@ def _stop_apis(
     api_processes: List[Dict[str, Any]],
 ) -> None:
     """Terminate all API child processes and close their log handles."""
+    # 0. Iterate through the items
     for entry in api_processes:
         process = entry["process"]
         if process.poll() is None:
             process.terminate()
+    # 1. Iterate through the items
     for entry in api_processes:
         process = entry["process"]
         if process.poll() is None:
@@ -563,7 +669,9 @@ def _cleanup_replicas(
     restarted: Optional[subprocess.Popen] = None,
 ) -> None:
     """Stop detached replicas through sdcalctl and fall back to PID files."""
+    # 0. Update or initialize state
     stopped = False
+    # 1. Apply conditional handling
     if cluster_path is not None and cluster_path.is_file():
         try:
             result = recorder.run(
@@ -587,7 +695,9 @@ def _cleanup_replicas(
             stopped = result.returncode == 0
         except Exception:
             stopped = False
+    # 2. Update or initialize state
     pid_dir = workdir / ".sdcalctl" / "pids"
+    # 3. Apply conditional handling
     if pid_dir.is_dir():
         for node_id in REPLICA_IDS:
             pid_path = pid_dir / f"{node_id}.pid"
@@ -601,6 +711,7 @@ def _cleanup_replicas(
                     pid_path.unlink(missing_ok=True)
                 except OSError:
                     pass
+    # 4. Apply conditional handling
     if restarted is not None:
         if restarted.poll() is None:
             try:
@@ -616,7 +727,9 @@ def _cleanup_replicas(
 
 def _topology_checks(cluster: ClusterConfig) -> Dict[str, Any]:
     """Return static loopback/localhost assertions as a result record."""
+    # 0. Update or initialize state
     replicas = {}
+    # 1. Iterate through the items
     for node_id, spec in sorted(cluster.replicas.items()):
         replicas[node_id] = {
             "host": spec.host,
@@ -630,7 +743,9 @@ def _topology_checks(cluster: ClusterConfig) -> Dict[str, Any]:
                 )
             ),
         }
+    # 2. Update or initialize state
     apis = {}
+    # 3. Iterate through the items
     for api_id, spec in sorted(cluster.apis.items()):
         apis[api_id] = {
             "host": spec.host,
@@ -644,6 +759,7 @@ def _topology_checks(cluster: ClusterConfig) -> Dict[str, Any]:
                 )
             ),
         }
+    # 4. Return the prepared result
     return {"replicas": replicas, "apis": apis}
 
 
@@ -652,23 +768,36 @@ def validate_local(
     output: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Run every local deployment validation check and write a result JSON."""
+    # 0. Update or initialize state
     started = time.time()
+    # 1. Update or initialize state
     started_at = datetime.now(timezone.utc).isoformat()
+    # 2. Update or initialize state
     workdir = Path(workdir).expanduser().resolve()
+    # 3. Update or initialize state
     result_path = (
         Path(output).expanduser().resolve()
         if output is not None
         else workdir / "results.json"
     )
+    # 4. Update or initialize state
     env = sanitized_environment()
+    # 5. Update or initialize state
     recorder = CommandRecorder()
+    # 6. Update or initialize typed state
     checks: Dict[str, Any] = {}
+    # 7. Update or initialize typed state
     cluster_path: Optional[Path] = None
+    # 8. Update or initialize typed state
     cluster: Optional[ClusterConfig] = None
+    # 9. Update or initialize typed state
     api_processes: List[Dict[str, Any]] = []
+    # 10. Update or initialize typed state
     restarted: Optional[subprocess.Popen] = None
+    # 11. Update or initialize typed state
     error: Optional[str] = None
 
+    # 12. Handle guarded operations and failures
     try:
         cluster_path, cluster, token = write_local_cluster(workdir)
         _assert_local_topology(cluster)
@@ -740,6 +869,9 @@ def validate_local(
         ).strip()
 
         def replica_healthy(node_id: str) -> bool:
+            """Describe what replica_healthy function does.
+            """
+            # 0. Handle guarded operations and failures
             try:
                 status, payload = replica_http.get(
                     f"{cluster.replicas[node_id].advertise_url}/health",
@@ -833,6 +965,9 @@ def validate_local(
             )
 
         def all_apis_ready() -> bool:
+            """Describe what all_apis_ready function does.
+            """
+            # 0. Iterate through the items
             for api_id in API_IDS:
                 try:
                     status, payload = api_http.get(
@@ -843,6 +978,7 @@ def validate_local(
                     return False
                 if status != 200 or payload.get("status") != "ready":
                     return False
+            # 1. Return the prepared result
             return True
 
         try:
@@ -914,12 +1050,18 @@ def validate_local(
         _terminate_pid(leader_pid, force=True)
 
         def new_leader_ready() -> Optional[Dict[str, Any]]:
+            """Describe what new_leader_ready function does.
+            """
+            # 0. Handle guarded operations and failures
             try:
                 _, status = _api_status(api_http, cluster, token)
             except (LocalValidationError, OSError):
                 return None
+            # 1. Update or initialize state
             new_leader = status.get("leader_id")
+            # 2. Update or initialize state
             new_term = _leader_term(status)
+            # 3. Apply conditional handling
             if (
                 not new_leader
                 or new_leader == leader
@@ -929,6 +1071,7 @@ def validate_local(
                 or new_term <= old_term
             ):
                 return None
+            # 4. Return the prepared result
             return status
 
         after_kill = wait_until(
@@ -1006,8 +1149,12 @@ def validate_local(
         )
 
         def restarted_caught_up() -> Optional[Dict[str, Any]]:
+            """Describe what restarted_caught_up function does.
+            """
+            # 0. Apply conditional handling
             if restarted.poll() is not None:
                 return None
+            # 1. Handle guarded operations and failures
             try:
                 status_code, payload = replica_http.get(
                     f"{cluster.replicas[leader].advertise_url}/status",
@@ -1016,6 +1163,7 @@ def validate_local(
                 )
             except (urllib.error.URLError, OSError, ValueError):
                 return None
+            # 2. Apply conditional handling
             if (
                 status_code == 200
                 and payload.get("role") == "follower"
@@ -1023,6 +1171,7 @@ def validate_local(
                 and int(payload.get("last_applied") or 0) >= target_commit
             ):
                 return payload
+            # 3. Return the prepared result
             return None
 
         try:
@@ -1141,7 +1290,9 @@ def validate_local(
             restarted=restarted,
         )
 
+    # 13. Update or initialize state
     passed = error is None
+    # 14. Update or initialize typed state
     result: Dict[str, Any] = {
         "task": "T18",
         "result": "passed" if passed else "failed",
@@ -1157,48 +1308,65 @@ def validate_local(
         "checks": checks,
         "commands": recorder.records,
     }
+    # 15. Apply conditional handling
     if error is not None:
         result["error"] = error
+    # 16. Execute the operation
     result_path.parent.mkdir(parents=True, exist_ok=True)
+    # 17. Execute the operation
     result_path.write_text(
         json.dumps(result, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
+    # 18. Update or initialize state
     result["result_path"] = str(result_path)
+    # 19. Return the prepared result
     return result
 
 
 def build_parser() -> argparse.ArgumentParser:
     """Create the local validation command-line parser."""
+    # 0. Update or initialize state
     parser = argparse.ArgumentParser(
         description="Validate localhost cluster.yaml on Linux or Windows"
     )
+    # 1. Execute the operation
     parser.add_argument(
         "--workdir",
         default=None,
         help="directory for generated config, certs, logs and databases",
     )
+    # 2. Execute the operation
     parser.add_argument(
         "--output",
         default=None,
         help="path for the result JSON (default WORKDIR/results.json)",
     )
+    # 3. Return the prepared result
     return parser
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Run local validation and report the result path."""
+    # 0. Update or initialize state
     parser = build_parser()
+    # 1. Update or initialize state
     args = parser.parse_args(argv)
+    # 2. Apply conditional handling
     if args.workdir:
         workdir = Path(args.workdir)
     else:
         workdir = Path(tempfile.mkdtemp(prefix="sdcal-local-"))
+    # 3. Update or initialize state
     result = validate_local(workdir, Path(args.output) if args.output else None)
+    # 4. Execute the operation
     print(f"{result['result'].upper()}: {result['os']} local validation")
+    # 5. Apply conditional handling
     if result.get("error"):
         print(result["error"])
+    # 6. Execute the operation
     print(f"results: {result['result_path']}")
+    # 7. Return the prepared result
     return 0 if result["result"] == "passed" else 1
 
 

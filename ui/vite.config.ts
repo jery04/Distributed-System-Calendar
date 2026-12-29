@@ -1,5 +1,9 @@
-import { defineConfig, type ProxyOptions } from "vite";
-import react from "@vitejs/plugin-react";
+/**
+ * Vite.config script.
+ * Provides implementation and supporting behavior for the project.
+ */
+import { defineConfig, type ProxyOptions } from "vite";  // Imports implementation dependencies
+import react from "@vitejs/plugin-react";  // Imports implementation dependencies
 
 // Each stateless API gets its own same-origin prefix so the UI can fail over
 // when one of the three reference APIs is down (see src/lib/api.ts).

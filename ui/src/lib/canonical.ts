@@ -1,3 +1,7 @@
+/**
+ * Canonical script.
+ * Provides implementation and supporting behavior for the project.
+ */
 export function canonicalJson(value: unknown): string {
   if (typeof value === "number" && !Number.isFinite(value)) throw new Error("Floats are not allowed");
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
@@ -7,6 +11,12 @@ export function canonicalJson(value: unknown): string {
   }
   return JSON.stringify(value);
 }
+
+/**
+
+ * Describe what ulid function does.
+
+ */
 
 export function ulid(): string {
   const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";

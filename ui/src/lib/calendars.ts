@@ -1,4 +1,14 @@
-import type { CalendarShare, CustomCalendar, GroupEvent } from "../types/protocol";
+/**
+ * Calendars script.
+ * Provides implementation and supporting behavior for the project.
+ */
+import type { CalendarShare, CustomCalendar, GroupEvent } from "../types/protocol";  // Imports implementation dependencies
+
+/**
+
+ * Describe what eventCustomCalendarId function does.
+
+ */
 
 export function eventCustomCalendarId(event: GroupEvent, customCalendars: CustomCalendar[]) {
   const calendarId = event.payload.calendar_id;
@@ -8,9 +18,21 @@ export function eventCustomCalendarId(event: GroupEvent, customCalendars: Custom
   return null;
 }
 
+/**
+
+ * Describe what eventShareCalendarId function does.
+
+ */
+
 function eventShareCalendarId(event: GroupEvent) {
   return event.payload.calendar_id ?? event.kind;
 }
+
+/**
+
+ * Describe what eventCalendarShares function does.
+
+ */
 
 function eventCalendarShares(
   event: GroupEvent,
@@ -32,6 +54,12 @@ function eventCalendarShares(
   );
 }
 
+/**
+
+ * Describe what eventSharedCalendarOwner function does.
+
+ */
+
 export function eventSharedCalendarOwner(
   event: GroupEvent,
   currentUser: string,
@@ -46,6 +74,12 @@ export function eventSharedCalendarOwner(
   return visibleShares.find((share) => share.owner !== event.organizer)?.owner
     ?? visibleShares.find((share) => share.owner === event.organizer)?.owner;
 }
+
+/**
+
+ * Describe what isEventCalendarVisible function does.
+
+ */
 
 export function isEventCalendarVisible(
   event: GroupEvent,
@@ -63,6 +97,12 @@ export function isEventCalendarVisible(
     : false;
   return baseVisible || customVisible;
 }
+
+/**
+
+ * Describe what isEventVisibleToUser function does.
+
+ */
 
 export function isEventVisibleToUser(
   event: GroupEvent,
@@ -120,6 +160,12 @@ export function isEventVisibleToUser(
     )
     || hasVisibleSharedCalendarAccess;
 }
+
+/**
+
+ * Describe what maskDeclinedSharedEvent function does.
+
+ */
 
 export function maskDeclinedSharedEvent(
   event: GroupEvent,

@@ -1,16 +1,16 @@
 """Tests for the versioned Raft wire codec."""
-import base64
-import json
+import base64  # Imports base64 for implementation support
+import json  # Imports json for implementation support
 
-import pytest
+import pytest  # Imports pytest for implementation support
 
-from server.ray_app.consensus.codec import (
+from server.ray_app.consensus.codec import (  # Imports CODEC_VERSION, CodecError, decode, encode from server.ray_app.consensus.codec for implementation support
     CODEC_VERSION,
     CodecError,
     decode,
     encode,
 )
-from server.ray_app.consensus.messages import (
+from server.ray_app.consensus.messages import (  # Imports AppendEntries, AppendEntriesResponse, InstallSnapshot, InstallSnapshotResponse, LogEntry, PreVote, PreVoteResponse, RequestVote, RequestVoteResponse from server.ray_app.consensus.messages for implementation support
     AppendEntries,
     AppendEntriesResponse,
     InstallSnapshot,
@@ -25,6 +25,7 @@ from server.ray_app.consensus.messages import (
 
 def sample_entries(count: int = 2):
     """Build a contiguous list of log entries for replication messages."""
+    # 0. Return the prepared result
     return [
         LogEntry(
             index=index,
@@ -107,11 +108,16 @@ ROUND_TRIP_MESSAGES = [
 @pytest.mark.parametrize("message", ROUND_TRIP_MESSAGES)
 def test_round_trips_every_message_type(message):
     """Verify that every Raft message type survives an encode/decode cycle."""
+    # 0. Update or initialize state
     encoded = encode(message)
 
+    # 1. Update or initialize state
     document = json.loads(encoded)
+    # 2. Validate the expected condition
     assert document["version"] == CODEC_VERSION
+    # 3. Validate the expected condition
     assert document["type"] == type(message).__name__
+    # 4. Validate the expected condition
     assert decode(encoded) == message
 
 
@@ -125,6 +131,7 @@ def test_round_trips_every_message_type(message):
 )
 def test_install_snapshot_round_trips_bytes(data):
     """Verify that snapshot bytes, including empty and large values, survive."""
+    # 0. Update or initialize state
     message = InstallSnapshot(
         term=9,
         leader_id="n4",
@@ -132,12 +139,18 @@ def test_install_snapshot_round_trips_bytes(data):
         last_included_term=8,
         data=data,
     )
+    # 1. Update or initialize state
     encoded = encode(message)
 
+    # 2. Update or initialize state
     document = json.loads(encoded)
+    # 3. Validate the expected condition
     assert document["payload"]["data"] == base64.b64encode(data).decode("ascii")
+    # 4. Update or initialize state
     restored = decode(encoded)
+    # 5. Validate the expected condition
     assert restored == message
+    # 6. Validate the expected condition
     assert restored.data == data
 
 
@@ -159,14 +172,17 @@ def test_install_snapshot_round_trips_bytes(data):
 )
 def test_log_entry_round_trips_empty_and_large_commands(command):
     """Verify that empty and large JSON commands survive unchanged."""
+    # 0. Update or initialize state
     entry = LogEntry(index=3, term=2, command=command)
 
+    # 1. Validate the expected condition
     assert decode(encode(entry)) == entry
 
 
 @pytest.mark.parametrize("entry_count", [0, 512])
 def test_append_entries_round_trips_empty_and_large_logs(entry_count):
     """Verify that empty and large replicated entry lists survive unchanged."""
+    # 0. Update or initialize state
     message = AppendEntries(
         term=6,
         leader_id="n1",
@@ -176,32 +192,40 @@ def test_append_entries_round_trips_empty_and_large_logs(entry_count):
         leader_commit=entry_count,
     )
 
+    # 1. Validate the expected condition
     assert decode(encode(message)) == message
 
 
 @pytest.mark.parametrize("version", [CODEC_VERSION + 1, None, "1", True])
 def test_unknown_version_is_rejected(version):
     """Verify that unsupported or malformed codec versions are rejected."""
+    # 0. Update or initialize state
     document = json.loads(
         encode(PreVote(1, "n0", 0, 0))
     )
+    # 1. Update or initialize state
     document["version"] = version
 
+    # 2. Use resources within a scoped context
     with pytest.raises(CodecError, match="version"):
         decode(json.dumps(document).encode("utf-8"))
 
 
 def test_unknown_message_type_is_rejected():
     """Verify that an unrecognized message type is rejected."""
+    # 0. Update or initialize state
     document = json.loads(encode(PreVote(1, "n0", 0, 0)))
+    # 1. Update or initialize state
     document["type"] = "UnknownMessage"
 
+    # 2. Use resources within a scoped context
     with pytest.raises(CodecError, match="type"):
         decode(json.dumps(document).encode("utf-8"))
 
 
 def test_invalid_snapshot_base64_is_rejected():
     """Verify that invalid base64 snapshot data is rejected."""
+    # 0. Update or initialize state
     document = json.loads(
         encode(
             InstallSnapshot(
@@ -213,15 +237,19 @@ def test_invalid_snapshot_base64_is_rejected():
             )
         )
     )
+    # 1. Update or initialize state
     document["payload"]["data"] = "not valid base64!"
 
+    # 2. Use resources within a scoped context
     with pytest.raises(CodecError, match="base64"):
         decode(json.dumps(document).encode("utf-8"))
 
 
 def test_non_json_command_is_rejected():
     """Verify that the codec never falls back to pickling arbitrary objects."""
+    # 0. Update or initialize state
     entry = LogEntry(index=1, term=1, command={"unsupported": object()})
 
+    # 1. Use resources within a scoped context
     with pytest.raises(CodecError, match="command"):
         encode(entry)

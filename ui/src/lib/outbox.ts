@@ -1,4 +1,8 @@
-import type { Envelope, SyncEntry } from "../types/protocol";
+/**
+ * Outbox script.
+ * Provides implementation and supporting behavior for the project.
+ */
+import type { Envelope, SyncEntry } from "../types/protocol";  // Imports implementation dependencies
 
 export type OutboxStatus = "PENDING" | "SENT" | "STALE" | "409 Conflict" | "503 Retry" | "Rejected";
 
@@ -14,9 +18,21 @@ const OUTBOX_KEY = "sd-calendar-outbox";
 const CURSOR_PREFIX = "sd-calendar-sync-cursor";
 const MAX_SENT_ITEMS = 200;
 
+/**
+
+ * Describe what cursorKey function does.
+
+ */
+
 function cursorKey(deployment: string, user: string): string {
   return `${CURSOR_PREFIX}:${encodeURIComponent(deployment)}:${encodeURIComponent(user)}`;
 }
+
+/**
+
+ * Describe what getOutbox function does.
+
+ */
 
 export function getOutbox(): OutboxItem[] {
   const raw = localStorage.getItem(OUTBOX_KEY);
@@ -36,6 +52,12 @@ export function getOutbox(): OutboxItem[] {
   }
 }
 
+/**
+
+ * Describe what enqueue function does.
+
+ */
+
 export function enqueue(envelope: Envelope) {
   const items = getOutbox();
   if (!items.some((item) => item.envelope.msg_id === envelope.msg_id)) {
@@ -49,6 +71,12 @@ export function enqueue(envelope: Envelope) {
   localStorage.setItem(OUTBOX_KEY, JSON.stringify(items));
 }
 
+/**
+
+ * Describe what updateOutbox function does.
+
+ */
+
 export function updateOutbox(msgId: string, patch: Partial<OutboxItem>) {
   const items = capSentItems(getOutbox().map((item) =>
     item.envelope.msg_id === msgId
@@ -57,6 +85,12 @@ export function updateOutbox(msgId: string, patch: Partial<OutboxItem>) {
   ));
   localStorage.setItem(OUTBOX_KEY, JSON.stringify(items));
 }
+
+/**
+
+ * Describe what capSentItems function does.
+
+ */
 
 function capSentItems(items: OutboxItem[]): OutboxItem[] {
   const sent = items.filter((item) => item.state === "SENT");
@@ -74,12 +108,24 @@ function capSentItems(items: OutboxItem[]): OutboxItem[] {
   );
 }
 
+/**
+
+ * Describe what getCursor function does.
+
+ */
+
 export function getCursor(deployment: string, user: string): number {
   const stored = Number(
     localStorage.getItem(cursorKey(deployment, user)) ?? "0"
   );
   return Number.isInteger(stored) && stored >= 0 ? stored : 0;
 }
+
+/**
+
+ * Describe what advanceCursor function does.
+
+ */
 
 export function advanceCursor(
   entries: SyncEntry[],

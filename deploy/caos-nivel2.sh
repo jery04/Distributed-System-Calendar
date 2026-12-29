@@ -13,7 +13,11 @@ APIS="${SDCAL_APIS:-3}"
 API1="http://localhost:8081"
 
 log() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
+# Describe what log does.
+# 0. Execute the function flow
 fail() { printf '\033[31mFALLO: %s\033[0m\n' "$*" >&2; exit 1; }
+# Describe what fail does.
+# 0. Execute the function flow
 
 if [ -z "${SDCAL_API_TOKENS:-}" ]; then
   fail "configura SDCAL_API_TOKENS antes de ejecutar la prueba"
@@ -44,6 +48,8 @@ RETRY_FILE="$(mktemp)"
 chmod 600 "$RESPONSE_FILE" "$RETRY_FILE"
 
 cleanup() {
+# Describe what cleanup does.
+# 0. Execute the function flow
   rm -f "$RESPONSE_FILE" "$RETRY_FILE"
   for index in $(seq 1 "$REPLICAS"); do
     docker start "sdcal-replica-$index" >/dev/null 2>&1 || true
@@ -55,21 +61,33 @@ cleanup() {
 trap cleanup EXIT
 
 status_json() {
+# Describe what status_json does.
+# 0. Execute the function flow
   curl -sS -H "$AUTH_HEADER" "$API1/v1/status" 2>/dev/null || echo '{}'
 }
 
 json_eval() {
+# Describe what json_eval does.
+# 0. Execute the function flow
   python3 -c "import json,sys; data=json.load(sys.stdin); print($1)" 2>/dev/null || echo ""
 }
 
 replica_count() { status_json | json_eval 'len(data["replicas"])'; }
+# Describe what replica_count does.
+# 0. Execute the function flow
 leader_count() {
+# Describe what leader_count does.
+# 0. Execute the function flow
   status_json | json_eval 'len([r for r in data["replicas"].values() if r["role"] == "leader"])'
 }
 applied_min() {
+# Describe what applied_min does.
+# 0. Execute the function flow
   status_json | json_eval 'min([r["last_applied"] for r in data["replicas"].values()] or [0])'
 }
 wait_for() {
+# Describe what wait_for does.
+# 0. Execute the function flow
   local timeout="$1"
   shift
   local deadline=$(( $(date +%s) + timeout ))
@@ -83,11 +101,21 @@ wait_for() {
 }
 
 have_leader() { [ "$(leader_count)" = "1" ]; }
+# Describe what have_leader does.
+# 0. Execute the function flow
 have_three_replicas() { [ "$(replica_count)" = "3" ]; }
+# Describe what have_three_replicas does.
+# 0. Execute the function flow
 have_five_replicas() { [ "$(replica_count)" = "5" ]; }
+# Describe what have_five_replicas does.
+# 0. Execute the function flow
 applied_at_least_two() { [ "$(applied_min)" -ge 2 ] 2>/dev/null; }
+# Describe what applied_at_least_two does.
+# 0. Execute the function flow
 
 post_command() {
+# Describe what post_command does.
+# 0. Execute the function flow
   local msg_id="$1"
   curl -sS -o "$RESPONSE_FILE" -w '%{http_code}' \
     -X POST "$API1/v1/commands" \

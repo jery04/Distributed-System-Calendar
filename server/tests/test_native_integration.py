@@ -1,22 +1,22 @@
 """Multi-process integration tests for the native Raft runtime (no Ray)."""
 
-import itertools
-import json
-import os
-import signal
-import socket
-import subprocess
-import sys
-import threading
-import time
-from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
+import itertools  # Imports itertools for implementation support
+import json  # Imports json for implementation support
+import os  # Imports os for implementation support
+import signal  # Imports signal for implementation support
+import socket  # Imports socket for implementation support
+import subprocess  # Imports subprocess for implementation support
+import sys  # Imports sys for implementation support
+import threading  # Imports threading for implementation support
+import time  # Imports time for implementation support
+from pathlib import Path  # Imports Path from pathlib for implementation support
+from typing import Any, Dict, Iterable, List, Optional  # Imports Any, Dict, Iterable, List, Optional from typing for implementation support
 
-import httpx
-import pytest
+import httpx  # Imports httpx for implementation support
+import pytest  # Imports pytest for implementation support
 
-from server.native.auth import INTERNAL_TOKEN_HEADER
-from server.native.cluster import NativeRaftCluster
+from server.native.auth import INTERNAL_TOKEN_HEADER  # Imports INTERNAL_TOKEN_HEADER from server.native.auth for implementation support
+from server.native.cluster import NativeRaftCluster  # Imports NativeRaftCluster from server.native.cluster for implementation support
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SIZE = 5
@@ -30,6 +30,7 @@ DEFAULT_INTERNAL_TOKEN = "test-native-cluster-internal-token"
 
 def free_port(used: Optional[set] = None) -> int:
     """Return an unused localhost TCP port."""
+    # 0. Repeat while the condition holds
     while True:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
             listener.bind(("127.0.0.1", 0))
@@ -42,7 +43,9 @@ def free_port(used: Optional[set] = None) -> int:
 
 def request_command(index: int, title: str = "Evento") -> Dict[str, Any]:
     """Build a valid calendar command with a unique sender/msg pair."""
+    # 0. Update or initialize state
     token = f"01J000000000000000000000{index:02d}"
+    # 1. Return the prepared result
     return {
         "deployment_id": "dep1",
         "group_id": "team",
@@ -60,10 +63,14 @@ def request_command(index: int, title: str = "Evento") -> Dict[str, Any]:
 
 def record_metrics(scenario: str, payload: Dict[str, Any]) -> None:
     """Append one metrics record to the optional JSONL measurement file."""
+    # 0. Update or initialize state
     path = os.environ.get("SDCAL_T5_METRICS")
+    # 1. Apply conditional handling
     if not path:
         return
+    # 2. Update or initialize state
     record = {"scenario": scenario, "recorded_at": time.time(), **payload}
+    # 3. Use resources within a scoped context
     with open(path, "a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, sort_keys=True) + "\n")
 
@@ -71,6 +78,7 @@ def record_metrics(scenario: str, payload: Dict[str, Any]) -> None:
 class NativeCluster:
     """Launch and control real native replica processes on localhost."""
 
+    # 0. Define a supporting implementation
     def __init__(
         self,
         data_dir: Path,
@@ -84,50 +92,80 @@ class NativeCluster:
         internal_token: str = DEFAULT_INTERNAL_TOKEN,
     ) -> None:
         """Reserve one port per replica and prepare the shared settings."""
+        # 0. Update or initialize state
         self.data_dir = Path(data_dir)
+        # 1. Execute the operation
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        # 2. Update or initialize state
         self.size = size
+        # 3. Update or initialize state
         self.ids = [f"n{index}" for index in range(size)]
+        # 4. Update or initialize typed state
         used: set = set()
+        # 5. Update or initialize state
         self.ports = {node_id: free_port(used) for node_id in self.ids}
+        # 6. Update or initialize state
         self.peers = {
             node_id: f"http://127.0.0.1:{self.ports[node_id]}"
             for node_id in self.ids
         }
+        # 7. Update or initialize state
         self.snapshot_threshold = snapshot_threshold
+        # 8. Update or initialize state
         self.tick_interval = tick_interval
+        # 9. Update or initialize state
         self.election_timeout = election_timeout
+        # 10. Update or initialize state
         self.heartbeat_interval = heartbeat_interval
+        # 11. Update or initialize state
         self.transport_timeout = transport_timeout
+        # 12. Update or initialize state
         self.transport_cooldown = transport_cooldown
+        # 13. Update or initialize state
         self.internal_token = internal_token
+        # 14. Update or initialize typed state
         self.processes: Dict[str, subprocess.Popen] = {}
+        # 15. Update or initialize typed state
         self.log_files: Dict[str, Any] = {}
+        # 16. Update or initialize typed state
         self.suspended: set = set()
+        # 17. Update or initialize state
         self.client = httpx.Client(
             timeout=httpx.Timeout(15.0, connect=2.0),
             headers={INTERNAL_TOKEN_HEADER: internal_token},
         )
 
+    # 1. Define a supporting implementation
     def __enter__(self) -> "NativeCluster":
         """Start every replica when entering a context."""
+        # 0. Return the prepared result
         return self.start()
 
+    # 2. Define a supporting implementation
     def __exit__(self, *exc_info) -> None:
         """Stop every replica when leaving a context."""
+        # 0. Execute the operation
         self.stop()
 
+    # 3. Define a supporting implementation
     def start(self, node_ids: Optional[Iterable[str]] = None) -> "NativeCluster":
         """Start the requested replicas (all by default) and wait for health."""
+        # 0. Update or initialize state
         started = list(node_ids) if node_ids is not None else list(self.ids)
+        # 1. Iterate through the items
         for node_id in started:
             self._start_one(node_id)
+        # 2. Execute the operation
         self.wait_healthy(started)
+        # 3. Return the prepared result
         return self
 
+    # 4. Define a supporting implementation
     def _start_one(self, node_id: str) -> None:
         """Spawn one replica process with its own port and database."""
+        # 0. Update or initialize state
         environment = os.environ.copy()
+        # 1. Execute the operation
         environment.update(
             {
                 "PYTHONUNBUFFERED": "1",
@@ -156,9 +194,13 @@ class NativeCluster:
                 "SDCAL_INTERNAL_TOKEN": self.internal_token,
             }
         )
+        # 2. Update or initialize state
         log_path = self.data_dir / f"{node_id}.log"
+        # 3. Update or initialize state
         log_file = open(log_path, "ab", buffering=0)
+        # 4. Update or initialize state
         self.log_files[node_id] = log_file
+        # 5. Update or initialize state
         self.processes[node_id] = subprocess.Popen(
             [sys.executable, "-m", "server.cmd.sdcal_replica"],
             cwd=REPO_ROOT,
@@ -167,20 +209,28 @@ class NativeCluster:
             stderr=subprocess.STDOUT,
         )
 
+    # 5. Define a supporting implementation
     def stop(self) -> None:
         """Terminate every replica and release file handles."""
+        # 0. Iterate through the items
         for node_id in list(self.processes):
             self._terminate(node_id)
+        # 1. Execute the operation
         self.client.close()
 
+    # 6. Define a supporting implementation
     def _terminate(self, node_id: str) -> None:
         """Terminate one replica, resuming it first if it is stopped."""
+        # 0. Update or initialize state
         process = self.processes.pop(node_id, None)
+        # 1. Apply conditional handling
         if process is None:
             return
+        # 2. Apply conditional handling
         if node_id in self.suspended:
             process.send_signal(signal.SIGCONT)
             self.suspended.discard(node_id)
+        # 3. Apply conditional handling
         if process.poll() is None:
             process.terminate()
             try:
@@ -188,35 +238,51 @@ class NativeCluster:
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait(timeout=5)
+        # 4. Update or initialize state
         log_file = self.log_files.pop(node_id, None)
+        # 5. Apply conditional handling
         if log_file is not None:
             log_file.close()
 
+    # 7. Define a supporting implementation
     def kill(self, node_id: str, sig: int = signal.SIGKILL) -> None:
         """Kill or suspend one replica process."""
+        # 0. Update or initialize state
         process = self.processes[node_id]
+        # 1. Execute the operation
         process.send_signal(sig)
+        # 2. Apply conditional handling
         if sig == signal.SIGSTOP:
             self.suspended.add(node_id)
         else:
             process.wait(timeout=10)
             self.suspended.discard(node_id)
 
+    # 8. Define a supporting implementation
     def resume(self, node_id: str) -> None:
         """Resume a replica previously suspended with SIGSTOP."""
+        # 0. Update or initialize state
         process = self.processes[node_id]
+        # 1. Execute the operation
         process.send_signal(signal.SIGCONT)
+        # 2. Execute the operation
         self.suspended.discard(node_id)
 
+    # 9. Define a supporting implementation
     def restart(self, node_id: str) -> None:
         """Stop and start one replica on the same port and database."""
+        # 0. Execute the operation
         self._terminate(node_id)
+        # 1. Execute the operation
         self._start_one(node_id)
+        # 2. Execute the operation
         self.wait_healthy([node_id])
 
     @property
+    # 10. Define a supporting implementation
     def alive(self) -> List[str]:
         """Return replicas that are running and not suspended."""
+        # 0. Return the prepared result
         return [
             node_id
             for node_id in self.ids
@@ -225,14 +291,18 @@ class NativeCluster:
             and node_id not in self.suspended
         ]
 
+    # 11. Define a supporting implementation
     def url(self, node_id: str, path: str) -> str:
         """Build the internal URL for one replica endpoint."""
+        # 0. Return the prepared result
         return f"{self.peers[node_id]}{path}"
 
+    # 12. Define a supporting implementation
     def wait_healthy(
         self, node_ids: Iterable[str], timeout: float = 30.0
     ) -> None:
         """Wait until every requested replica answers /health."""
+        # 0. Iterate through the items
         for node_id in node_ids:
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
@@ -255,65 +325,93 @@ class NativeCluster:
                     f"{node_id} did not become healthy\n{self.log_tail(node_id)}"
                 )
 
+    # 13. Define a supporting implementation
     def log_tail(self, node_id: str, lines: int = 40) -> str:
         """Return the tail of one replica's log for failure messages."""
+        # 0. Update or initialize state
         path = self.data_dir / f"{node_id}.log"
+        # 1. Apply conditional handling
         if not path.exists():
             return ""
+        # 2. Update or initialize state
         content = path.read_text(encoding="utf-8", errors="replace")
+        # 3. Return the prepared result
         return "\n".join(content.splitlines()[-lines:])
 
+    # 14. Define a supporting implementation
     def status(self, node_id: str) -> Dict[str, Any]:
         """Return one replica's /status payload."""
+        # 0. Update or initialize state
         response = self.client.get(self.url(node_id, "/status"))
+        # 1. Execute the operation
         response.raise_for_status()
+        # 2. Return the prepared result
         return response.json()
 
+    # 15. Define a supporting implementation
     def metrics(self, node_id: str) -> Dict[str, Any]:
         """Return one replica's /metrics payload."""
+        # 0. Update or initialize state
         response = self.client.get(self.url(node_id, "/metrics"))
+        # 1. Execute the operation
         response.raise_for_status()
+        # 2. Return the prepared result
         return response.json()
 
+    # 16. Define a supporting implementation
     def reset_metrics(self) -> None:
         """Reset metrics on every currently running replica."""
+        # 0. Iterate through the items
         for node_id in self.alive:
             response = self.client.post(
                 self.url(node_id, "/metrics/reset")
             )
             response.raise_for_status()
 
+    # 17. Define a supporting implementation
     def raft_cluster(self, client_timeout: float = 0.5) -> NativeRaftCluster:
         """Build the native cluster facade over these replica processes."""
+        # 0. Return the prepared result
         return NativeRaftCluster(
             self.peers,
             internal_token=self.internal_token,
             client_timeout=client_timeout,
         )
 
+    # 18. Define a supporting implementation
     def propose(self, node_id: str, command: Dict[str, Any]) -> httpx.Response:
         """Send one client command to a replica."""
+        # 0. Return the prepared result
         return self.client.post(
             self.url(node_id, "/propose"), json=command
         )
 
+    # 19. Define a supporting implementation
     def propose_ok(
         self, node_id: str, command: Dict[str, Any]
     ) -> Dict[str, Any]:
         """Propose a command and require a committed result."""
+        # 0. Update or initialize state
         response = self.propose(node_id, command)
+        # 1. Validate the expected condition
         assert response.status_code == 200, (
             f"propose on {node_id} failed with {response.status_code}: "
             f"{response.text}\n{self.debug_state()}"
         )
+        # 2. Return the prepared result
         return response.json()
 
+    # 20. Define a supporting implementation
     def take_snapshot(self, node_id: str) -> Dict[str, Any]:
         """Ask one replica to compact its applied log."""
+        # 0. Update or initialize state
         response = self.client.post(self.url(node_id, "/snapshot"))
+        # 1. Execute the operation
         response.raise_for_status()
+        # 2. Return the prepared result
         return response.json()
 
+    # 21. Define a supporting implementation
     def wait_for(
         self,
         predicate,
@@ -322,8 +420,11 @@ class NativeCluster:
         description: str = "condition",
     ) -> Any:
         """Poll a predicate until it returns a truthy value."""
+        # 0. Update or initialize state
         deadline = time.monotonic() + timeout
+        # 1. Update or initialize typed state
         last_error: Optional[BaseException] = None
+        # 2. Repeat while the condition holds
         while time.monotonic() < deadline:
             try:
                 value = predicate()
@@ -333,43 +434,59 @@ class NativeCluster:
                 if value:
                     return value
             time.sleep(interval)
+        # 3. Report the error condition
         raise AssertionError(
             f"timed out waiting for {description}; last_error={last_error!r}\n"
             f"{self.debug_state()}"
         )
 
+    # 22. Define a supporting implementation
     def wait_leader(self, timeout: float = 20.0) -> str:
         """Wait for exactly one leader known by every running replica."""
 
+        # 0. Define a supporting implementation
         def find_leader():
+            """Describe what find_leader function does.
+            """
+            # 0. Update or initialize state
             statuses = {}
+            # 1. Iterate through the items
             for node_id in self.alive:
                 try:
                     statuses[node_id] = self.status(node_id)
                 except httpx.HTTPError:
                     return None
+            # 2. Update or initialize state
             leaders = [
                 node_id
                 for node_id, status in statuses.items()
                 if status["role"] == "leader"
             ]
+            # 3. Apply conditional handling
             if len(leaders) != 1:
                 return None
+            # 4. Update or initialize state
             leader = leaders[0]
+            # 5. Update or initialize state
             term = statuses[leader]["term"]
+            # 6. Apply conditional handling
             if any(status["term"] != term for status in statuses.values()):
                 return None
+            # 7. Apply conditional handling
             if any(
                 status["leader_id"] != leader
                 for status in statuses.values()
             ):
                 return None
+            # 8. Return the prepared result
             return leader
 
+        # 1. Return the prepared result
         return self.wait_for(
             find_leader, timeout=timeout, description="a stable leader"
         )
 
+    # 23. Define a supporting implementation
     def wait_all_applied(
         self,
         index: int,
@@ -377,9 +494,14 @@ class NativeCluster:
         timeout: float = 20.0,
     ) -> None:
         """Wait until every selected replica applied and committed ``index``."""
+        # 0. Update or initialize state
         selected = list(nodes) if nodes is not None else list(self.alive)
 
+        # 1. Define a supporting implementation
         def applied():
+            """Describe what applied function does.
+            """
+            # 0. Iterate through the items
             for node_id in selected:
                 status = self.status(node_id)
                 if (
@@ -387,50 +509,67 @@ class NativeCluster:
                     or status["commit_index"] < index
                 ):
                     return None
+            # 1. Return the prepared result
             return True
 
+        # 2. Execute the operation
         self.wait_for(
             applied,
             timeout=timeout,
             description=f"index {index} on {selected}",
         )
 
+    # 24. Define a supporting implementation
     def wait_follower_of(
         self, node_id: str, leader: str, timeout: float = 20.0
     ) -> Dict[str, Any]:
         """Wait until a replica follows the expected leader."""
 
+        # 0. Define a supporting implementation
         def follows():
+            """Describe what follows function does.
+            """
+            # 0. Update or initialize state
             status = self.status(node_id)
+            # 1. Apply conditional handling
             if status["role"] == "follower" and status["leader_id"] == leader:
                 return status
+            # 2. Return the prepared result
             return None
 
+        # 1. Return the prepared result
         return self.wait_for(
             follows,
             timeout=timeout,
             description=f"{node_id} following {leader}",
         )
 
+    # 25. Define a supporting implementation
     def debug_state(self) -> str:
         """Collect statuses and log tails for assertion messages."""
+        # 0. Update or initialize state
         lines = []
+        # 1. Iterate through the items
         for node_id in self.alive:
             try:
                 lines.append(f"{node_id} status: {self.status(node_id)}")
             except Exception as exc:
                 lines.append(f"{node_id} status error: {exc!r}")
+        # 2. Iterate through the items
         for node_id in self.suspended:
             lines.append(f"{node_id} suspended")
+        # 3. Iterate through the items
         for node_id in self.processes:
             lines.append(f"--- {node_id} log tail ---")
             lines.append(self.log_tail(node_id, lines=15))
+        # 4. Return the prepared result
         return "\n".join(lines)
 
 
 @pytest.mark.integration
 def test_cluster_elects_one_leader_and_replicates_writes(tmp_path):
     """Verify election, quorum replication and commit on every replica."""
+    # 0. Use resources within a scoped context
     with NativeCluster(tmp_path / "election") as cluster:
         leader = cluster.wait_leader()
         leaders = [
@@ -458,6 +597,7 @@ def test_cluster_elects_one_leader_and_replicates_writes(tmp_path):
 @pytest.mark.integration
 def test_leader_failure_triggers_reelection_and_preserves_data(tmp_path):
     """Verify a new leader is elected and the old one catches up on rejoin."""
+    # 0. Use resources within a scoped context
     with NativeCluster(tmp_path / "leader-failure") as cluster:
         leader = cluster.wait_leader()
         first = cluster.propose_ok(leader, request_command(1))
@@ -488,6 +628,7 @@ def test_leader_failure_triggers_reelection_and_preserves_data(tmp_path):
 @pytest.mark.integration
 def test_follower_failure_and_rejoin_catches_up(tmp_path):
     """Verify writes keep committing with four replicas and rejoin works."""
+    # 0. Use resources within a scoped context
     with NativeCluster(tmp_path / "follower-rejoin") as cluster:
         leader = cluster.wait_leader()
         follower = next(
@@ -518,6 +659,7 @@ def test_follower_failure_and_rejoin_catches_up(tmp_path):
 @pytest.mark.integration
 def test_replica_restart_recovers_its_database(tmp_path):
     """Verify term, log and applied state survive a full process restart."""
+    # 0. Use resources within a scoped context
     with NativeCluster(tmp_path / "db-recovery") as cluster:
         leader = cluster.wait_leader()
         first = cluster.propose_ok(leader, request_command(1))
@@ -545,6 +687,7 @@ def test_replica_restart_recovers_its_database(tmp_path):
 @pytest.mark.integration
 def test_lagging_replica_installs_a_snapshot(tmp_path):
     """Verify a compacted leader sends InstallSnapshot to a lagging peer."""
+    # 0. Use resources within a scoped context
     with NativeCluster(
         tmp_path / "snapshot", snapshot_threshold=1000
     ) as cluster:
@@ -588,6 +731,7 @@ def test_lagging_replica_installs_a_snapshot(tmp_path):
 @pytest.mark.integration
 def test_duplicate_sender_and_msg_id_is_deduplicated(tmp_path):
     """Verify the FSM deduplicates the same sender and msg_id."""
+    # 0. Use resources within a scoped context
     with NativeCluster(tmp_path / "dedupe") as cluster:
         leader = cluster.wait_leader()
         command = request_command(1)
@@ -615,6 +759,7 @@ def test_duplicate_sender_and_msg_id_is_deduplicated(tmp_path):
 @pytest.mark.parametrize("run", range(5))
 def test_quiet_cluster_has_no_term_or_leader_changes(tmp_path, run):
     """Verify zero term or leader changes during five 30 s quiet windows."""
+    # 0. Use resources within a scoped context
     with NativeCluster(tmp_path / f"quiet-{run}") as cluster:
         leader = cluster.wait_leader()
         term = cluster.status(leader)["term"]
@@ -665,18 +810,28 @@ def test_quiet_cluster_has_no_term_or_leader_changes(tmp_path, run):
 class ContinuousWriter:
     """Propose commands from a background thread until stopped."""
 
+    # 0. Define a supporting implementation
     def __init__(self, cluster: NativeCluster, leader: str) -> None:
         """Initialize the writer with its own unique command counter."""
+        # 0. Update or initialize state
         self.cluster = cluster
+        # 1. Update or initialize state
         self.leader = leader
+        # 2. Update or initialize state
         self.stop = threading.Event()
+        # 3. Update or initialize typed state
         self.results: List[Dict[str, Any]] = []
+        # 4. Update or initialize typed state
         self.errors: List[str] = []
+        # 5. Update or initialize state
         self.counter = itertools.count(1)
+        # 6. Update or initialize state
         self.thread = threading.Thread(target=self._run, daemon=True)
 
+    # 1. Define a supporting implementation
     def _run(self) -> None:
         """Keep proposing unique commands until the stop event is set."""
+        # 0. Repeat while the condition holds
         while not self.stop.is_set():
             index = next(self.counter)
             try:
@@ -693,14 +848,20 @@ class ContinuousWriter:
                     f"{response.status_code}: {response.text}"
                 )
 
+    # 2. Define a supporting implementation
     def __enter__(self) -> "ContinuousWriter":
         """Start the writer thread."""
+        # 0. Execute the operation
         self.thread.start()
+        # 1. Return the prepared result
         return self
 
+    # 3. Define a supporting implementation
     def __exit__(self, *exc_info) -> None:
         """Stop and join the writer thread."""
+        # 0. Execute the operation
         self.stop.set()
+        # 1. Execute the operation
         self.thread.join(timeout=20)
 
 
@@ -708,6 +869,7 @@ class ContinuousWriter:
 @pytest.mark.slow
 def test_concurrent_ticks_with_continuous_writes(tmp_path):
     """Verify all five ticking replicas sustain continuous writes."""
+    # 0. Use resources within a scoped context
     with NativeCluster(tmp_path / "stress-all") as cluster:
         leader = cluster.wait_leader()
         cluster.reset_metrics()
@@ -747,6 +909,7 @@ def test_concurrent_ticks_with_continuous_writes(tmp_path):
 @pytest.mark.slow
 def test_leader_with_two_hung_followers_keeps_quorum(tmp_path):
     """Verify quorum writes and tick bounds with two SIGSTOPped followers."""
+    # 0. Use resources within a scoped context
     with NativeCluster(
         tmp_path / "stress-hung",
         transport_timeout=DEFAULT_TRANSPORT_TIMEOUT,
@@ -808,6 +971,7 @@ def test_leader_with_two_hung_followers_keeps_quorum(tmp_path):
 @pytest.mark.integration
 def test_native_cluster_facade_serves_real_replica_reads_and_writes(tmp_path):
     """Verify the native cluster facade against five real replicas."""
+    # 0. Use resources within a scoped context
     with NativeCluster(tmp_path / "cluster-facade") as cluster:
         leader = cluster.wait_leader()
         client = cluster.raft_cluster()
@@ -860,6 +1024,7 @@ def test_native_cluster_facade_serves_real_replica_reads_and_writes(tmp_path):
 @pytest.mark.integration
 def test_native_cluster_facade_follows_a_new_leader(tmp_path):
     """Verify leader discovery moves to the newly elected leader."""
+    # 0. Use resources within a scoped context
     with NativeCluster(tmp_path / "cluster-leader-loss") as cluster:
         old_leader = cluster.wait_leader()
         client = cluster.raft_cluster()
@@ -897,6 +1062,7 @@ def test_native_cluster_facade_follows_a_new_leader(tmp_path):
 @pytest.mark.integration
 def test_native_cluster_facade_reports_minority_partition(tmp_path):
     """Verify SIGSTOPped followers remove quorum and writes wait for recovery."""
+    # 0. Use resources within a scoped context
     with NativeCluster(tmp_path / "cluster-minority") as cluster:
         leader = cluster.wait_leader()
         followers = [
@@ -934,6 +1100,7 @@ def test_native_cluster_facade_reports_minority_partition(tmp_path):
 @pytest.mark.integration
 def test_native_cluster_facade_continues_after_a_replica_restart(tmp_path):
     """Verify writes continue with four replicas and a restart catches up."""
+    # 0. Use resources within a scoped context
     with NativeCluster(tmp_path / "cluster-restart") as cluster:
         leader = cluster.wait_leader()
         follower = next(
@@ -973,19 +1140,27 @@ def test_native_cluster_facade_continues_after_a_replica_restart(tmp_path):
 @pytest.mark.integration
 def test_calendar_api_options_survive_two_replica_failures(tmp_path, monkeypatch):
     """Exercise auth, keys, lifecycle, shares, busy and sync with 3/5 replicas."""
-    from cryptography.hazmat.primitives import serialization
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-    from fastapi.testclient import TestClient
+    # 0. Load required implementation dependencies
+    from cryptography.hazmat.primitives import serialization  # Imports serialization from cryptography.hazmat.primitives for implementation support
+    # 1. Load required implementation dependencies
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # Imports Ed25519PrivateKey from cryptography.hazmat.primitives.asymmetric.ed25519 for implementation support
+    # 2. Load required implementation dependencies
+    from fastapi.testclient import TestClient  # Imports TestClient from fastapi.testclient for implementation support
 
-    from pkg.protocol.envelope import Envelope
-    from server.ray_app import api
+    # 3. Load required implementation dependencies
+    from pkg.protocol.envelope import Envelope  # Imports Envelope from pkg.protocol.envelope for implementation support
+    # 4. Load required implementation dependencies
+    from server.ray_app import api  # Imports api from server.ray_app for implementation support
 
+    # 5. Execute the operation
     monkeypatch.setenv(
         "SDCAL_AUTH_SECRET",
         "test-signing-secret-that-is-at-least-32-bytes",
     )
+    # 6. Execute the operation
     monkeypatch.setattr(api.auth_limiter, "allow", lambda key: True)
 
+    # 7. Use resources within a scoped context
     with NativeCluster(tmp_path / "api-options") as cluster:
         raft = cluster.raft_cluster()
         api.set_cluster(raft)
@@ -999,19 +1174,24 @@ def test_calendar_api_options_survive_two_replica_failures(tmp_path, monkeypatch
             with TestClient(api.app) as client:
                 def register(user_id, password):
                     """Register one replicated account through the API."""
+                    # 0. Update or initialize state
                     response = client.post(
                         "/v1/auth/register",
                         json={"user_id": user_id, "password": password},
                     )
+                    # 1. Validate the expected condition
                     assert response.status_code == 201, response.text
+                    # 2. Return the prepared result
                     return response.json()
 
                 def headers(token):
                     """Build authorization headers for one user token."""
+                    # 0. Return the prepared result
                     return {"Authorization": f"Bearer {token}"}
 
                 def alice_command(msg_id, kind, uid, sequence, payload):
                     """Build an unsigned alice command envelope."""
+                    # 0. Return the prepared result
                     return {
                         "deployment_id": "dep1",
                         "group_id": "team",
@@ -1085,13 +1265,19 @@ def test_calendar_api_options_survive_two_replica_failures(tmp_path, monkeypatch
 
                 def bob_command(msg_id, kind, uid, sequence, payload):
                     """Build a signed bob command envelope."""
+                    # 0. Update or initialize state
                     body = alice_command(
                         msg_id, kind, uid, sequence, payload
                     )
+                    # 1. Update or initialize state
                     body["sender_id"] = "bob"
+                    # 2. Update or initialize state
                     body["key_id"] = bob_key_id
+                    # 3. Update or initialize state
                     envelope = Envelope.from_dict(body)
+                    # 4. Execute the operation
                     envelope.sign(bob_private)
+                    # 5. Return the prepared result
                     return envelope.to_dict()
 
                 unsigned = alice_command(
@@ -1370,12 +1556,16 @@ def test_calendar_api_options_survive_two_replica_failures(tmp_path, monkeypatch
 
                 def is_expired():
                     """Return whether the leader ticker replicated EVALUATE."""
+                    # 0. Update or initialize state
                     response = client.get(
                         f"/v1/kv/{expired_uid}", headers=alice_headers
                     )
+                    # 1. Apply conditional handling
                     if response.status_code != 200:
                         return False
+                    # 2. Update or initialize state
                     value = response.json().get("value") or {}
+                    # 3. Return the prepared result
                     return value.get("state") == "EXPIRED"
 
                 cluster.wait_for(
@@ -1437,20 +1627,29 @@ def test_sdcald_native_runtime_serves_api_against_real_replicas(
     tmp_path, monkeypatch
 ):
     """Verify --runtime=native serves API routes against five real replicas."""
-    from fastapi.testclient import TestClient
+    # 0. Load required implementation dependencies
+    from fastapi.testclient import TestClient  # Imports TestClient from fastapi.testclient for implementation support
 
-    from server.cmd import sdcald
-    from server.ray_app import api
+    # 1. Load required implementation dependencies
+    from server.cmd import sdcald  # Imports sdcald from server.cmd for implementation support
+    # 2. Load required implementation dependencies
+    from server.ray_app import api  # Imports api from server.ray_app for implementation support
 
+    # 3. Execute the operation
     monkeypatch.setenv(
         "SDCAL_AUTH_SECRET",
         "test-signing-secret-that-is-at-least-32-bytes",
     )
+    # 4. Update or initialize state
     token = "a" * 40
+    # 5. Execute the operation
     monkeypatch.setenv("SDCAL_API_TOKENS", json.dumps({"alice": token}))
+    # 6. Update or initialize state
     headers = {"Authorization": f"Bearer {token}"}
+    # 7. Update or initialize state
     outcome = {}
 
+    # 8. Use resources within a scoped context
     with NativeCluster(tmp_path / "cluster-api") as cluster:
         monkeypatch.setenv("SDCAL_INTERNAL_TOKEN", cluster.internal_token)
         monkeypatch.setattr(
@@ -1469,7 +1668,9 @@ def test_sdcald_native_runtime_serves_api_against_real_replicas(
 
         def fake_run(app, **kwargs):
             """Serve the API with a TestClient for the lifetime of main()."""
+            # 0. Remove state that is no longer needed
             del kwargs
+            # 1. Use resources within a scoped context
             with TestClient(app) as client:
                 cluster.wait_for(
                     lambda: client.get("/ready").status_code == 200,
@@ -1506,8 +1707,13 @@ def test_sdcald_native_runtime_serves_api_against_real_replicas(
         finally:
             api.set_cluster(None)
 
+    # 9. Validate the expected condition
     assert outcome["status"][0] == 200
+    # 10. Validate the expected condition
     assert outcome["status"][1]["middleware"] == "native"
+    # 11. Validate the expected condition
     assert outcome["status"][1]["leader_id"]
+    # 12. Validate the expected condition
     assert outcome["command"][0] == 200, outcome["command"]
+    # 13. Validate the expected condition
     assert outcome["sync"] == 200

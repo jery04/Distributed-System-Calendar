@@ -1,10 +1,14 @@
-import { useEffect, useRef, useState } from "react";
-import type { CSSProperties, MouseEvent as ReactMouseEvent } from "react";
-import { CircleCheck, CircleX, Megaphone, ShieldCheck, UserRound, UsersRound, VolumeX } from "lucide-react";
-import type { CalendarShare, CustomCalendar, GroupEvent } from "../types/protocol";
-import { localConflict } from "../lib/conflicts";
-import { eventCustomCalendarId, eventSharedCalendarOwner, isEventCalendarVisible } from "../lib/calendars";
-import { formatAmPmTime } from "../lib/timeFormat";
+/**
+ * CalendarGrid script.
+ * Provides implementation and supporting behavior for the project.
+ */
+import { useEffect, useRef, useState } from "react";  // Imports implementation dependencies
+import type { CSSProperties, MouseEvent as ReactMouseEvent } from "react";  // Imports implementation dependencies
+import { CircleCheck, CircleX, Megaphone, ShieldCheck, UserRound, UsersRound, VolumeX } from "lucide-react";  // Imports implementation dependencies
+import type { CalendarShare, CustomCalendar, GroupEvent } from "../types/protocol";  // Imports implementation dependencies
+import { localConflict } from "../lib/conflicts";  // Imports implementation dependencies
+import { eventCustomCalendarId, eventSharedCalendarOwner, isEventCalendarVisible } from "../lib/calendars";  // Imports implementation dependencies
+import { formatAmPmTime } from "../lib/timeFormat";  // Imports implementation dependencies
 
 interface Props {
   view: "Día" | "Semana" | "Mes" | "Año" | "Agenda";
@@ -62,6 +66,12 @@ interface EventVisuals {
 
 type EventCardView = "grid" | "month" | "agenda";
 
+/**
+
+ * Describe what getEventBackgroundColor function does.
+
+ */
+
 function getEventBackgroundColor(
   event: GroupEvent,
   view: EventCardView,
@@ -80,6 +90,12 @@ function getEventBackgroundColor(
   return event.kind === "personal" ? "#81c995" : "#8ab4f8";
 }
 
+/**
+
+ * Describe what getEventLeftAccentColor function does.
+
+ */
+
 function getEventLeftAccentColor(
   event: GroupEvent,
   layer: CustomCalendar | undefined,
@@ -92,6 +108,12 @@ function getEventLeftAccentColor(
   );
   return `color-mix(in srgb, ${backgroundColor} 72%, black)`;
 }
+
+/**
+
+ * Describe what eventVisuals function does.
+
+ */
 
 function eventVisuals(
   event: GroupEvent,
@@ -135,6 +157,12 @@ function eventVisuals(
   };
 }
 
+/**
+
+ * Describe what EventIndicators function does.
+
+ */
+
 function EventIndicators({ event, layer }: { event: GroupEvent; layer?: CustomCalendar }) {
   const visibility = event.payload.visibility ?? event.payload.privacy;
   return (
@@ -163,25 +191,55 @@ function EventIndicators({ event, layer }: { event: GroupEvent; layer?: CustomCa
   );
 }
 
+/**
+
+ * Describe what formatHour function does.
+
+ */
+
 function formatHour(hour: number) {
   const period = hour < 12 ? "AM" : "PM";
   const displayHour = hour % 12 || 12;
   return `${displayHour}:00 ${period}`;
 }
 
+/**
+
+ * Describe what formatTime function does.
+
+ */
+
 function formatTime(date: Date) {
   return formatAmPmTime(date);
 }
 
+/**
+
+ * Describe what localDateKey function does.
+
+ */
+
 function localDateKey(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
+
+/**
+
+ * Describe what eventLocalDateKey function does.
+
+ */
 
 function eventLocalDateKey(value?: string) {
   if (!value) return "";
   const date = new Date(value.replace(" ", "T"));
   return Number.isNaN(date.getTime()) ? "" : localDateKey(date);
 }
+
+/**
+
+ * Describe what MaskedAvailability function does.
+
+ */
 
 function MaskedAvailability({ event }: { event: GroupEvent }) {
   const freeBusyPermission = event.maskedPermission === "freebusy";
@@ -235,6 +293,12 @@ function MaskedAvailability({ event }: { event: GroupEvent }) {
   );
 }
 
+/**
+
+ * Describe what formatAgendaStart function does.
+
+ */
+
 function formatAgendaStart(value?: string) {
   if (!value) return "Sin fecha";
   const date = new Date(value.replace(" ", "T"));
@@ -243,17 +307,35 @@ function formatAgendaStart(value?: string) {
     : `${localDateKey(date)} ${formatTime(date)}`;
 }
 
+/**
+
+ * Describe what dateTimeAt function does.
+
+ */
+
 function dateTimeAt(day: Date, minutes: number) {
   const date = new Date(day);
   date.setHours(0, minutes, 0, 0);
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}T${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
+/**
+
+ * Describe what dateAt function does.
+
+ */
+
 function dateAt(day: Date, minutes: number) {
   const date = new Date(day);
   date.setHours(0, minutes, 0, 0);
   return date;
 }
+
+/**
+
+ * Describe what stateLabel function does.
+
+ */
 
 function stateLabel(event: GroupEvent, now = new Date()) {
   if (event.kind === "personal") {
@@ -278,12 +360,24 @@ function stateLabel(event: GroupEvent, now = new Date()) {
   return "CANCELADA";
 }
 
+/**
+
+ * Describe what isEventInactive function does.
+
+ */
+
 function isEventInactive(event: GroupEvent, now: Date) {
   if (event.state === "CANCELLED" || event.state === "EXPIRED") return true;
   if (event.kind !== "personal" || !event.payload.end) return false;
   const end = new Date(event.payload.end.replace(" ", "T"));
   return !Number.isNaN(end.getTime()) && end.getTime() <= now.getTime();
 }
+
+/**
+
+ * Describe what CalendarGrid function does.
+
+ */
 
 export function CalendarGrid(props: Props) {
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;

@@ -1,13 +1,23 @@
-import { useEffect, useState } from "react";
-import { Check, CircleX, Clock3, RotateCcw, X } from "lucide-react";
-import type { CustomCalendar, GroupEvent } from "../types/protocol";
-import { formatAmPmTime } from "../lib/timeFormat";
+/**
+ * EventDetailModal script.
+ * Provides implementation and supporting behavior for the project.
+ */
+import { useEffect, useState } from "react";  // Imports implementation dependencies
+import { Check, CircleX, Clock3, RotateCcw, X } from "lucide-react";  // Imports implementation dependencies
+import type { CustomCalendar, GroupEvent } from "../types/protocol";  // Imports implementation dependencies
+import { formatAmPmTime } from "../lib/timeFormat";  // Imports implementation dependencies
 
 const dateFormatter = new Intl.DateTimeFormat("es", {
   day: "numeric",
   month: "short",
   year: "numeric"
 });
+
+/**
+
+ * Describe what attendanceLabel function does.
+
+ */
 
 function attendanceLabel(status?: string) {
   switch (status) {
@@ -28,6 +38,12 @@ function attendanceLabel(status?: string) {
   }
 }
 
+/**
+
+ * Describe what formatDateTime function does.
+
+ */
+
 function formatDateTime(value?: string) {
   if (!value) return "Sin fecha";
   const date = new Date(value.replace(" ", "T"));
@@ -35,6 +51,12 @@ function formatDateTime(value?: string) {
     ? "Fecha no válida"
     : `${dateFormatter.format(date)}, ${formatAmPmTime(date)}`;
 }
+
+/**
+
+ * Describe what formatDateTimeRange function does.
+
+ */
 
 function formatDateTimeRange(start?: string, end?: string) {
   return `${formatDateTime(start)} – ${formatDateTime(end)}`;
@@ -58,6 +80,12 @@ interface Props {
   onDelete: () => void;
   onEdit: () => void;
 }
+
+/**
+
+ * Describe what EventDetailModal function does.
+
+ */
 
 export function EventDetailModal(props: Props) {
   const [counterOpen, setCounterOpen] = useState(false);

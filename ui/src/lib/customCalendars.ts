@@ -1,8 +1,18 @@
-import type { CustomCalendar } from "../types/protocol";
+/**
+ * CustomCalendars script.
+ * Provides implementation and supporting behavior for the project.
+ */
+import type { CustomCalendar } from "../types/protocol";  // Imports implementation dependencies
 
 const STORAGE_KEY = "sd-calendar-custom-calendars";
 
 type CalendarStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+/**
+
+ * Describe what isCustomCalendar function does.
+
+ */
 
 function isCustomCalendar(value: unknown): value is CustomCalendar {
   return typeof value === "object"
@@ -20,6 +30,12 @@ function isCustomCalendar(value: unknown): value is CustomCalendar {
     && typeof value.visible === "boolean";
 }
 
+/**
+
+ * Describe what parseCustomCalendars function does.
+
+ */
+
 function parseCustomCalendars(serialized: string): CustomCalendar[] {
   let parsed: unknown;
   try {
@@ -30,6 +46,12 @@ function parseCustomCalendars(serialized: string): CustomCalendar[] {
   }
   return Array.isArray(parsed) ? parsed.filter(isCustomCalendar) : [];
 }
+
+/**
+
+ * Describe what loadCustomCalendars function does.
+
+ */
 
 export function loadCustomCalendars(user: string, storage: CalendarStorage = localStorage) {
   const userKey = `${STORAGE_KEY}:${user}`;
@@ -46,6 +68,12 @@ export function loadCustomCalendars(user: string, storage: CalendarStorage = loc
   storage.removeItem(STORAGE_KEY);
   return calendars;
 }
+
+/**
+
+ * Describe what saveCustomCalendars function does.
+
+ */
 
 export function saveCustomCalendars(
   user: string,

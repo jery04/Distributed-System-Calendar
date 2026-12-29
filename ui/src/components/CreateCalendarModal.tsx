@@ -1,5 +1,9 @@
-import { useEffect, useState } from "react";
-import { CalendarPlus, X } from "lucide-react";
+/**
+ * CreateCalendarModal script.
+ * Provides implementation and supporting behavior for the project.
+ */
+import { useEffect, useState } from "react";  // Imports implementation dependencies
+import { CalendarPlus, X } from "lucide-react";  // Imports implementation dependencies
 
 interface Props {
   open: boolean;
@@ -8,6 +12,12 @@ interface Props {
 }
 
 const calendarColors = ["#81c995", "#c58af9", "#e5a84b", "#f28b82", "#dc5f67", "#4db6ac"];
+
+/**
+
+ * Describe what CreateCalendarModal function does.
+
+ */
 
 export function CreateCalendarModal(props: Props) {
   const [name, setName] = useState("");

@@ -1,6 +1,6 @@
 """Documentation checks for the T19 operations runbook."""
 
-from pathlib import Path
+from pathlib import Path  # Imports Path from pathlib for implementation support
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -10,8 +10,10 @@ MANUAL = ROOT / "deploy" / "manual-deployment.md"
 
 def test_operations_runbook_covers_required_procedures_and_t17_results():
     """Verify the runbook documents each T19 operation and T17 outcome."""
+    # 0. Update or initialize state
     text = RUNBOOK.read_text(encoding="utf-8")
 
+    # 1. Update or initialize state
     sections = [
         "Add or replace a host",
         "Backup and restore from one replica snapshot",
@@ -21,9 +23,11 @@ def test_operations_runbook_covers_required_procedures_and_t17_results():
         "Failure model",
         "Commands not executed",
     ]
+    # 2. Iterate through the items
     for section in sections:
         assert section.lower() in text.lower()
 
+    # 3. Update or initialize state
     commands = [
         "sdcalctl gen-certs",
         "sdcalctl validate",
@@ -42,9 +46,11 @@ def test_operations_runbook_covers_required_procedures_and_t17_results():
         "curl --silent --show-error --fail",
         "InstallSnapshot",
     ]
+    # 4. Iterate through the items
     for command in commands:
         assert command in text, command
 
+    # 5. Iterate through the items
     for scenario in [
         "host-loss",
         "minority-partition",
@@ -59,6 +65,7 @@ def test_operations_runbook_covers_required_procedures_and_t17_results():
     ]:
         assert scenario in text
 
+    # 6. Iterate through the items
     for evidence in [
         "1232 / 0",
         "1821 / 0",
@@ -71,13 +78,19 @@ def test_operations_runbook_covers_required_procedures_and_t17_results():
     ]:
         assert evidence in text
 
+    # 7. Validate the expected condition
     assert "BEGIN PRIVATE KEY" not in text
+    # 8. Validate the expected condition
     assert "BEGIN CERTIFICATE" not in text
+    # 9. Validate the expected condition
     assert "not executed" in text.lower()
+    # 10. Validate the expected condition
     assert "Windows" in text
 
 
 def test_manual_deployment_links_the_operations_runbook():
     """Verify the deployment guide points operators at the runbook."""
+    # 0. Update or initialize state
     manual = MANUAL.read_text(encoding="utf-8")
+    # 1. Validate the expected condition
     assert "operations-runbook.md" in manual

@@ -1,3 +1,7 @@
+/**
+ * Protocol script.
+ * Provides implementation and supporting behavior for the project.
+ */
 export type EnvelopeType =
   | "REQUEST" | "REPLY" | "COUNTER" | "DECLINECOUNTER" | "CANCEL"
   | "CLOSE_POLL" | "REOPEN" | "REANCHOR" | "BUSY_UPDATE" | "SHARE_CALENDAR"

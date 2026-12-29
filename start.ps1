@@ -1,3 +1,7 @@
+<#
+Start script.
+Provides implementation and supporting behavior for the project.
+#>
 param(
     [switch]$Rebuild
 )

@@ -1,12 +1,22 @@
-import { FormEvent, useState } from "react";
-import { Eye, EyeOff } from "lucide-react";
-import { login, register } from "../lib/api";
-import { clearUserLocalData } from "../lib/userStorage";
-import type { AuthSession } from "../lib/api";
+/**
+ * AuthScreen script.
+ * Provides implementation and supporting behavior for the project.
+ */
+import { FormEvent, useState } from "react";  // Imports implementation dependencies
+import { Eye, EyeOff } from "lucide-react";  // Imports implementation dependencies
+import { login, register } from "../lib/api";  // Imports implementation dependencies
+import { clearUserLocalData } from "../lib/userStorage";  // Imports implementation dependencies
+import type { AuthSession } from "../lib/api";  // Imports implementation dependencies
 
 interface Props {
   onAuthenticated: (session: AuthSession) => void;
 }
+
+/**
+
+ * Describe what AuthScreen function does.
+
+ */
 
 export function AuthScreen({ onAuthenticated }: Props) {
   const [mode, setMode] = useState<"register" | "login">("register");

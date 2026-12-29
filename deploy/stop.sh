@@ -19,6 +19,8 @@ for count in "$APIS" "$REPLICAS"; do
 done
 
 log() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
+# Describe what log does.
+# 0. Execute the function flow
 
 containers=()
 for index in $(seq 1 "$APIS"); do

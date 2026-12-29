@@ -1,10 +1,10 @@
 """Consensus primitives for the coordinator replicas."""
 
-from .clock import Clock, FakeClock, RealClock
-from .codec import CODEC_VERSION, CodecError, decode, encode
-from .log import RaftLog
-from .node import NotLeaderError, RaftNode, Role
-from .messages import (
+from .clock import Clock, FakeClock, RealClock  # Imports Clock, FakeClock, RealClock from clock for implementation support
+from .codec import CODEC_VERSION, CodecError, decode, encode  # Imports CODEC_VERSION, CodecError, decode, encode from codec for implementation support
+from .log import RaftLog  # Imports RaftLog from log for implementation support
+from .node import NotLeaderError, RaftNode, Role  # Imports NotLeaderError, RaftNode, Role from node for implementation support
+from .messages import (  # Imports AppendEntries, AppendEntriesResponse, InstallSnapshot, InstallSnapshotResponse, LogEntry, PreVote, PreVoteResponse, RequestVote, RequestVoteResponse from messages for implementation support
     AppendEntries,
     AppendEntriesResponse,
     InstallSnapshot,
@@ -15,8 +15,8 @@ from .messages import (
     RequestVote,
     RequestVoteResponse,
 )
-from .storage import SQLiteStorage, Storage
-from .transport import InMemoryNetwork, TransportError
+from .storage import SQLiteStorage, Storage  # Imports SQLiteStorage, Storage from storage for implementation support
+from .transport import InMemoryNetwork, TransportError  # Imports InMemoryNetwork, TransportError from transport for implementation support
 
 __all__ = [
     "AppendEntries",

@@ -1,6 +1,10 @@
-import { Database, ListTree, Signature, X } from "lucide-react";
-import type { OutboxItem } from "../lib/outbox";
-import type { SyncEntry } from "../types/protocol";
+/**
+ * DistributedInspector script.
+ * Provides implementation and supporting behavior for the project.
+ */
+import { Database, ListTree, Signature, X } from "lucide-react";  // Imports implementation dependencies
+import type { OutboxItem } from "../lib/outbox";  // Imports implementation dependencies
+import type { SyncEntry } from "../types/protocol";  // Imports implementation dependencies
 
 interface Props {
   open: boolean;
@@ -9,6 +13,12 @@ interface Props {
   cursor: number;
   onToggle: () => void;
 }
+
+/**
+
+ * Describe what DistributedInspector function does.
+
+ */
 
 export function DistributedInspector(props: Props) {
   if (!props.open) return null;

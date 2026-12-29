@@ -1,27 +1,37 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { TopBar } from "./components/TopBar";
-import { Sidebar } from "./components/Sidebar";
-import { CalendarGrid } from "./components/CalendarGrid";
-import { EventModal } from "./components/EventModal";
-import { AuthScreen } from "./components/AuthScreen";
-import type { CalendarShare, CalendarShareInvitation, CalendarSharePermission, CustomCalendar, MaskedSharedEvent, SharedCalendarId } from "./types/protocol";
-import { EventDetailModal } from "./components/EventDetailModal";
-import { DistributedInspector } from "./components/DistributedInspector";
-import { ulid } from "./lib/canonical";
-import { devicePublicKeyFor, ensureDeviceKeys, keyIdFor, signEnvelope } from "./lib/crypto";
-import { getCursor, getOutbox, advanceCursor, enqueue, updateOutbox } from "./lib/outbox";
-import { applyCommand, availability, getStatus, registerDeviceKey, searchUsers, sync as syncServer, validateSession, validateUser, ApiError } from "./lib/api";
-import { isEventCalendarVisible, isEventVisibleToUser, maskDeclinedSharedEvent } from "./lib/calendars";
-import { clearUserLocalData } from "./lib/userStorage";
-import { getSharedCalendarColors } from "./lib/sharedCalendarColors";
-import { loadCustomCalendars, saveCustomCalendars } from "./lib/customCalendars";
-import type { AuthSession } from "./lib/api";
-import type { Envelope, EnvelopeType, GroupEvent, SyncEntry } from "./types/protocol";
+/**
+ * App script.
+ * Provides implementation and supporting behavior for the project.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";  // Imports implementation dependencies
+import { TopBar } from "./components/TopBar";  // Imports implementation dependencies
+import { Sidebar } from "./components/Sidebar";  // Imports implementation dependencies
+import { CalendarGrid } from "./components/CalendarGrid";  // Imports implementation dependencies
+import { EventModal } from "./components/EventModal";  // Imports implementation dependencies
+import { AuthScreen } from "./components/AuthScreen";  // Imports implementation dependencies
+import type { CalendarShare, CalendarShareInvitation, CalendarSharePermission, CustomCalendar, MaskedSharedEvent, SharedCalendarId } from "./types/protocol";  // Imports implementation dependencies
+import { EventDetailModal } from "./components/EventDetailModal";  // Imports implementation dependencies
+import { DistributedInspector } from "./components/DistributedInspector";  // Imports implementation dependencies
+import { ulid } from "./lib/canonical";  // Imports implementation dependencies
+import { devicePublicKeyFor, ensureDeviceKeys, keyIdFor, signEnvelope } from "./lib/crypto";  // Imports implementation dependencies
+import { getCursor, getOutbox, advanceCursor, enqueue, updateOutbox } from "./lib/outbox";  // Imports implementation dependencies
+import { applyCommand, availability, getStatus, registerDeviceKey, searchUsers, sync as syncServer, validateSession, validateUser, ApiError } from "./lib/api";  // Imports implementation dependencies
+import { isEventCalendarVisible, isEventVisibleToUser, maskDeclinedSharedEvent } from "./lib/calendars";  // Imports implementation dependencies
+import { clearUserLocalData } from "./lib/userStorage";  // Imports implementation dependencies
+import { getSharedCalendarColors } from "./lib/sharedCalendarColors";  // Imports implementation dependencies
+import { loadCustomCalendars, saveCustomCalendars } from "./lib/customCalendars";  // Imports implementation dependencies
+import type { AuthSession } from "./lib/api";  // Imports implementation dependencies
+import type { Envelope, EnvelopeType, GroupEvent, SyncEntry } from "./types/protocol";  // Imports implementation dependencies
 
 const EVENTS_KEY = "sd-calendar-events";
 const SHARES_KEY = "sd-calendar-shares";
 const SESSION_KEY = "sd-calendar-session";
 const LAST_OPENED_KEY = "sd-calendar-last-opened";
+
+/**
+
+ * Describe what formatLastOpened function does.
+
+ */
 
 function formatLastOpened(value: Date): string {
   const day = String(value.getDate()).padStart(2, "0");
@@ -32,12 +42,24 @@ function formatLastOpened(value: Date): string {
   return `${day}/${month}/${year} · ${hours}:${minutes}`;
 }
 
+/**
+
+ * Describe what loadLastLogin function does.
+
+ */
+
 function loadLastLogin(user: string): string | null {
   const stored = localStorage.getItem(`${LAST_OPENED_KEY}:${user}`);
   if (!stored) return null;
   const date = new Date(stored);
   return Number.isNaN(date.getTime()) ? null : formatLastOpened(date);
 }
+
+/**
+
+ * Describe what isStoredEvent function does.
+
+ */
 
 function isStoredEvent(value: unknown): value is GroupEvent {
   if (typeof value !== "object" || value === null) return false;
@@ -52,9 +74,21 @@ function isStoredEvent(value: unknown): value is GroupEvent {
   );
 }
 
+/**
+
+ * Describe what isMaskedSharedEvent function does.
+
+ */
+
 function isMaskedSharedEvent(event: GroupEvent | MaskedSharedEvent): event is MaskedSharedEvent {
   return "masked" in event && event.masked === true;
 }
+
+/**
+
+ * Describe what loadStoredEvents function does.
+
+ */
 
 function loadStoredEvents(user: string): GroupEvent[] {
   try {
@@ -65,6 +99,12 @@ function loadStoredEvents(user: string): GroupEvent[] {
     return [];
   }
 }
+
+/**
+
+ * Describe what isStoredShare function does.
+
+ */
 
 function isStoredShare(value: unknown): value is CalendarShare {
   if (typeof value !== "object" || value === null) return false;
@@ -96,6 +136,12 @@ function isStoredShare(value: unknown): value is CalendarShare {
   );
 }
 
+/**
+
+ * Describe what loadStoredShares function does.
+
+ */
+
 function loadStoredShares(user: string): CalendarShare[] {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(`${SHARES_KEY}:${user}`) ?? "[]");
@@ -104,6 +150,12 @@ function loadStoredShares(user: string): CalendarShare[] {
     return [];
   }
 }
+
+/**
+
+ * Describe what App function does.
+
+ */
 
 export default function App() {
   const [session, setSession] = useState<AuthSession | null>(() => {
@@ -195,6 +247,12 @@ interface CalendarAppProps {
   lastLogin: string | null;
   onLogout: () => void;
 }
+
+/**
+
+ * Describe what CalendarApp function does.
+
+ */
 
 function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
   const loadedEventsUser = useRef(user);

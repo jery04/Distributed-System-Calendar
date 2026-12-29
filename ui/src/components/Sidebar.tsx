@@ -1,21 +1,34 @@
-import { useState } from "react";
-import type { CSSProperties } from "react";
-import { CalendarDays, Check, ChevronLeft, ChevronRight, Plus, Search, Share2, Trash2, User, Users, X } from "lucide-react";
-import type { CalendarShare, CalendarShareInvitation, CalendarSharePermission, CustomCalendar, GroupEvent, SharedCalendarId } from "../types/protocol";
-import { ShareCalendarModal } from "./ShareCalendarModal";
-import { CreateCalendarModal } from "./CreateCalendarModal";
-import { formatAmPmTime } from "../lib/timeFormat";
+/**
+ * Sidebar script.
+ * Provides implementation and supporting behavior for the project.
+ */
+import { useState } from "react";  // Imports implementation dependencies
+import type { CSSProperties } from "react";  // Imports implementation dependencies
+import { CalendarDays, Check, ChevronLeft, ChevronRight, Plus, Search, Share2, Trash2, User, Users, X } from "lucide-react";  // Imports implementation dependencies
+import type { CalendarShare, CalendarShareInvitation, CalendarSharePermission, CustomCalendar, GroupEvent, SharedCalendarId } from "../types/protocol";  // Imports implementation dependencies
+import { ShareCalendarModal } from "./ShareCalendarModal";  // Imports implementation dependencies
+import { CreateCalendarModal } from "./CreateCalendarModal";  // Imports implementation dependencies
+import { formatAmPmTime } from "../lib/timeFormat";  // Imports implementation dependencies
 
 const invitationDateFormatter = new Intl.DateTimeFormat("es", {
   day: "numeric",
   month: "short"
 });
+/**
+ * Describe what formatInvitationStart function does.
+ */
 function formatInvitationStart(value?: string) {
   if (!value) return "Sin fecha";
   const date = new Date(value.replace(" ", "T"));
   if (Number.isNaN(date.getTime())) return "Fecha no válida";
   return `${invitationDateFormatter.format(date)} ${formatAmPmTime(date)}`;
 }
+
+/**
+
+ * Describe what LayerCheckboxIndicator function does.
+
+ */
 
 function LayerCheckboxIndicator({ checked, color = "var(--accent)" }: { checked: boolean; color?: string }) {
   return (
@@ -62,6 +75,12 @@ interface Props {
   onToggleCustomCalendar: (id: string) => void;
   onDeleteCustomCalendar: (id: string) => void;
 }
+
+/**
+
+ * Describe what Sidebar function does.
+
+ */
 
 export function Sidebar(props: Props) {
   const [createMenu, setCreateMenu] = useState(false);
