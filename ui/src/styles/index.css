@@ -162,7 +162,7 @@ button { cursor: pointer; }
 .workspace { min-height: 0; display: grid; grid-template-columns: 256px minmax(0, 1fr); padding: 0 10px 10px 0; }
 .sidebar-collapsed .workspace { grid-template-columns: 0 minmax(0, 1fr); }
 .sidebar-collapsed .sidebar { width: 0; opacity: 0; overflow: hidden; padding-left: 0; padding-right: 0; }
-.sidebar { border-right: 0; padding: 10px 14px 16px 12px; overflow-y: auto; background: var(--shell); transition: width .18s ease, opacity .18s ease, padding .18s ease; }
+.sidebar { border-right: 0; padding: 10px 14px 16px 12px; overflow-y: auto; scrollbar-gutter: stable; background: var(--shell); transition: width .18s ease, opacity .18s ease, padding .18s ease; }
 .create-wrap { position: relative; margin: 2px 0 12px; }
 .create-button { height: 48px; min-width: 126px; border: 0; border-radius: 24px; background: var(--surface-3); color: var(--text); box-shadow: 0 2px 6px rgba(0,0,0,.12); display: flex; align-items: center; gap: 10px; padding: 0 18px; font-weight: 500; }
 .create-button:hover { filter: brightness(1.08); }
