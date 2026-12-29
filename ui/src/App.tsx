@@ -318,6 +318,20 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
       ),
     [events, user, selectedFriendUsers, calendarShares, attendance]
   );
+  const searchableEvents = useMemo(
+    () => events
+      .map((event) => maskDeclinedSharedEvent(
+        event,
+        user,
+        friendUsers,
+        calendarShares,
+        attendance
+      ))
+      .filter((event) =>
+        isEventVisibleToUser(event, user, friendUsers, calendarShares, attendance)
+      ),
+    [events, user, friendUsers, calendarShares, attendance]
+  );
   const visibleEvents = useMemo(
     () => accessibleEvents.filter((event) =>
       isEventCalendarVisible(event, customCalendars, personalVisible, groupVisible, user)
@@ -352,6 +366,7 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
   );
   const currentDetailEvent = detailEvent
     ? accessibleEvents.find((event) => event.uid === detailEvent.uid)
+      ?? searchableEvents.find((event) => event.uid === detailEvent.uid)
       ?? events.find((event) => event.uid === detailEvent.uid)
       ?? detailEvent
     : null;
@@ -1038,6 +1053,10 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
     <div className={`app-shell ${sidebarOpen ? "" : "sidebar-collapsed"}`}>
       <TopBar
         user={user} lastOpened={lastLogin ? `Últ. vez: ${lastLogin}` : "Últ. vez: sin registros"}
+        events={searchableEvents}
+        friendUsers={friendUsers}
+        calendarShares={calendarShares}
+        sharedCalendarColors={sharedCalendarColors}
         view={view} title={title} syncError={syncError}
         online={online} theme={theme}
         onLogout={onLogout}
@@ -1052,6 +1071,7 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
         onMove={moveDate}
         onMenu={() => setSidebarOpen((open) => !open)}
         onTheme={() => setTheme((current) => current === "dark" ? "light" : "dark")}
+        onSelectEvent={setDetailEvent}
       />
       <div className="workspace">
         <Sidebar date={date} events={accessibleEvents} pendingInvitationUids={pendingInvitationUids} calendarInvitations={calendarInvitations} onRespondCalendarInvitation={respondToCalendarInvitation} busyUsers={selectedFriendUsers} availability={availabilityMap}
