@@ -30,12 +30,23 @@ function formatInvitationStart(value?: string) {
 
  */
 
-function LayerCheckboxIndicator({ checked, color = "var(--accent)" }: { checked: boolean; color?: string }) {
+function LayerCheckboxIndicator({
+  checked,
+  color = "var(--accent)",
+  keepColorWhenUnchecked = false
+}: {
+  checked: boolean;
+  color?: string;
+  keepColorWhenUnchecked?: boolean;
+}) {
   return (
     <span
       className="layer-checkbox-indicator"
       aria-hidden="true"
-      style={{ borderColor: checked ? color : undefined, backgroundColor: checked ? color : "transparent" }}
+      style={{
+        borderColor: checked || keepColorWhenUnchecked ? color : undefined,
+        backgroundColor: checked ? color : "transparent"
+      }}
     >
       {checked && <Check size={12} strokeWidth={3} />}
     </span>
@@ -118,6 +129,9 @@ export function Sidebar(props: Props) {
   const year = props.date.getFullYear();
   const month = props.date.getMonth();
   const invitations = props.events.filter((event) => props.pendingInvitationUids.has(event.uid));
+  const visibleCalendarInvitations = props.calendarInvitations.slice(0, 3);
+  const visibleEventInvitations = invitations.slice(0, Math.max(0, 3 - visibleCalendarInvitations.length));
+  const visibleInvitationCount = visibleCalendarInvitations.length + visibleEventInvitations.length;
   const today = new Date();
   const active = props.date;
   const mondayIndex = (new Date(year, month, 1).getDay() + 6) % 7;
@@ -255,7 +269,11 @@ export function Sidebar(props: Props) {
                 checked={calendar.visible}
                 onChange={() => props.onToggleCustomCalendar(calendar.id)}
               />
-              <LayerCheckboxIndicator checked={calendar.visible} color={calendar.color} />
+              <LayerCheckboxIndicator
+                checked={calendar.visible}
+                color={calendar.color}
+                keepColorWhenUnchecked
+              />
               {calendar.name}
             </label>
             <div className="custom-calendar-actions">
@@ -347,8 +365,8 @@ export function Sidebar(props: Props) {
       </section>
 
       <section className="invitations">
-        <h3><CalendarDays size={15} /> Invitaciones <b>{invitations.length + props.calendarInvitations.length}</b></h3>
-        {props.calendarInvitations.slice(0, 3).map((invitation) => (
+        <h3><CalendarDays size={15} /> Invitaciones <b>{visibleInvitationCount}</b></h3>
+        {visibleCalendarInvitations.map((invitation) => (
           <button key={`${invitation.owner}:${invitation.calendar}`} onClick={() => {
             setInvitationError("");
             setSelectedCalendarInvitation(invitation);
@@ -357,7 +375,7 @@ export function Sidebar(props: Props) {
             <span><strong>Calendario compartido</strong><small>{invitation.owner} te invitó a ver su calendario</small></span>
           </button>
         ))}
-        {invitations.slice(0, Math.max(0, 3 - props.calendarInvitations.length)).map((event) => (
+        {visibleEventInvitations.map((event) => (
           <button key={event.uid} onClick={() => props.onSelectEvent(event)}>
             <span className="invite-dot" />
             <span><strong>{event.payload.title ?? "Reunión"}</strong><small>Pendiente de respuesta · {formatInvitationStart(event.payload.start)}</small></span>
