@@ -1,23 +1,63 @@
+# 0. Use a slim Python 3.12 base image.
 FROM python:3.12-slim
 
+# 1. Separate the application files under /app.
+
+# 2. Set /app as the working directory.
 WORKDIR /app
+
+# 3. Copy the shared package into the image.
 COPY pkg ./pkg
+
+# 4. Copy server source files into the image.
 COPY server ./server
+
+# 5. Copy client source files into the image.
 COPY client ./client
 
+# 6. Separate source files from dependency setup.
+
+# 7. Copy the local Python wheelhouse into the image.
 COPY deploy/wheelhouse /wheelhouse
+
+# 8. Set pip timeout and retry options.
 ARG PIP_ARGS="--timeout 60 --retries 10"
+
+# 9. Explain that these image dependencies omit Ray.
 # Native replica / API images need PyYAML for cluster.yaml, no Ray dependency.
+
+# 10. Install the API dependencies from the local wheelhouse.
 RUN pip install --no-cache-dir $PIP_ARGS --find-links=/wheelhouse \
+
+# 11. Specify the required Python packages.
       "fastapi>=0.110" "uvicorn>=0.27" "cryptography>=42" "PyYAML>=6" \
+
+# 12. Remove the wheelhouse after installation.
   && rm -rf /wheelhouse
 
+# 13. Separate dependency setup from replica configuration.
+
+# 14. Bind the replica server to all interfaces.
 ENV SDCAL_REPLICA_HOST=0.0.0.0 \
+
+# 15. Set the replica server port.
     SDCAL_REPLICA_PORT=8090 \
+
+# 16. Store Raft data under /app/data/raft.
     SDCAL_REPLICA_DATA_DIR=/app/data/raft
 
+# 17. Separate replica configuration from port exposure.
+
+# 18. Expose the replica listening port.
 EXPOSE 8090
+
+# 19. Configure periodic health checks with retry and startup limits.
 HEALTHCHECK --interval=5s --timeout=3s --start-period=5s --retries=12 \
+
+# 20. Request the replica health endpoint for each health check.
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=2)"
 
+# 21. Separate health checking from the startup command.
+
+# 22. Start the replica server.
 ENTRYPOINT ["python", "-m", "server.cmd.sdcal_replica"]
