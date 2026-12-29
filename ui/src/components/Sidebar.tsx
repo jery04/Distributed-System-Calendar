@@ -2,7 +2,7 @@
  * Sidebar script.
  * Provides implementation and supporting behavior for the project.
  */
-import { useState } from "react";  // Imports implementation dependencies
+import { useEffect, useRef, useState } from "react";  // Imports implementation dependencies
 import type { CSSProperties } from "react";  // Imports implementation dependencies
 import { CalendarDays, Check, ChevronLeft, ChevronRight, Plus, Search, Share2, Trash2, User, Users, X } from "lucide-react";  // Imports implementation dependencies
 import type { CalendarShare, CalendarShareInvitation, CalendarSharePermission, CustomCalendar, GroupEvent, SharedCalendarId } from "../types/protocol";  // Imports implementation dependencies
@@ -84,6 +84,8 @@ interface Props {
 
 export function Sidebar(props: Props) {
   const [createMenu, setCreateMenu] = useState(false);
+  const createButtonRef = useRef<HTMLButtonElement>(null);
+  const createMenuRef = useRef<HTMLDivElement>(null);
   const [friendSearchOpen, setFriendSearchOpen] = useState(false);
   const [friendSearch, setFriendSearch] = useState("");
   const [shareCalendar, setShareCalendar] = useState<SharedCalendarId | null>(null);
@@ -92,6 +94,27 @@ export function Sidebar(props: Props) {
   const [selectedCalendarInvitation, setSelectedCalendarInvitation] = useState<CalendarShareInvitation | null>(null);
   const [respondingToInvitation, setRespondingToInvitation] = useState(false);
   const [invitationError, setInvitationError] = useState("");
+  useEffect(() => {
+    if (!createMenu) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node
+        && !createButtonRef.current?.contains(event.target)
+        && !createMenuRef.current?.contains(event.target)
+      ) {
+        setCreateMenu(false);
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setCreateMenu(false);
+    };
+    document.addEventListener("pointerdown", closeOnOutsideClick);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsideClick);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [createMenu]);
   const year = props.date.getFullYear();
   const month = props.date.getMonth();
   const invitations = props.events.filter((event) => props.pendingInvitationUids.has(event.uid));
@@ -143,8 +166,8 @@ export function Sidebar(props: Props) {
   return (
     <aside className="sidebar">
       <div className="create-wrap">
-        <button className="create-button" onClick={() => setCreateMenu((open) => !open)}><Plus size={20} /> Crear</button>
-        {createMenu && <div className="create-menu">
+        <button ref={createButtonRef} className="create-button" onClick={() => setCreateMenu((open) => !open)}><Plus size={20} /> Crear</button>
+        {createMenu && <div className="create-menu" ref={createMenuRef}>
           <button onClick={() => { props.onCreate("personal"); setCreateMenu(false); }}><User size={14} /> Evento personal</button>
           <button onClick={() => { props.onCreate("group"); setCreateMenu(false); }}><Users size={14} /> Reunión de grupo</button>
         </div>}

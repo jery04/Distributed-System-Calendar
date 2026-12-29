@@ -323,6 +323,17 @@ button { cursor: pointer; }
   cursor: not-allowed;
   opacity: .55;
 }
+.counter-error {
+  grid-column: 1 / -1;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  color: #f28b82;
+  font-size: 11px;
+  line-height: 1.4;
+}
 
 .calendar-event.pending-invitation {
   border: 1.5px dashed #8ab4f8;

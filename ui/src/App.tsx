@@ -975,6 +975,15 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
         : {};
     const envelope = await buildEnvelope(type, currentDetailEvent.uid, currentDetailEvent.sequence + 1, payload);
     await queueEnvelope(envelope);
+    if (type === "COUNTER") {
+      const result = getOutbox().find((item) => item.envelope.msg_id === envelope.msg_id);
+      if (result?.state === "409 Conflict" || result?.state === "Rejected" || result?.state === "STALE") {
+        if (result.error === "attendee_schedule_conflict") {
+          throw new Error("El horario propuesto se superpone con otro evento tuyo.");
+        }
+        throw new Error(`No se pudo enviar la propuesta: ${result.error ?? result.state}.`);
+      }
+    }
   };
 
   const deleteEvent = async () => {

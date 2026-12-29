@@ -71,7 +71,7 @@ interface Props {
   customCalendars: CustomCalendar[];
   onClose: () => void;
   onReply: (partstat: "ACCEPTED" | "DECLINED" | "TENTATIVE") => void;
-  onCounter: (start: string, end: string) => void;
+  onCounter: (start: string, end: string) => Promise<void>;
   onAcceptCounter: (counterUser: string) => void;
   onDeclineCounter: (counterUser: string) => void;
   onClosePoll: () => void;
@@ -91,11 +91,17 @@ export function EventDetailModal(props: Props) {
   const [counterOpen, setCounterOpen] = useState(false);
   const [counterStart, setCounterStart] = useState("");
   const [counterEnd, setCounterEnd] = useState("");
+  const [counterError, setCounterError] = useState("");
+  const [counterSubmitting, setCounterSubmitting] = useState(false);
+  const [counterConflict, setCounterConflict] = useState(false);
   const event = props.event;
   useEffect(() => {
     setCounterOpen(false);
     setCounterStart("");
     setCounterEnd("");
+    setCounterError("");
+    setCounterSubmitting(false);
+    setCounterConflict(false);
   }, [event?.uid]);
   if (!event) return null;
   const isOrganizer = event.organizer === props.currentUser;
@@ -230,19 +236,40 @@ export function EventDetailModal(props: Props) {
               const toLocal = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}T${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
               setCounterStart(toLocal(start));
               setCounterEnd(toLocal(end));
+              setCounterError("");
+              setCounterConflict(false);
               setCounterOpen(true);
             }}>Proponer otro horario</button>}
           </div>
         )}
         {counterOpen && event.state === "PROPOSED" && isParticipant && (
           <div className="counter-form">
-            <label>Nuevo inicio<input type="datetime-local" value={counterStart} onChange={(e) => setCounterStart(e.target.value)} /></label>
-            <label>Nuevo fin<input type="datetime-local" value={counterEnd} onChange={(e) => setCounterEnd(e.target.value)} /></label>
-            <button disabled={!counterStart || !counterEnd || new Date(counterStart) >= new Date(counterEnd)}
-              onClick={() => {
-                props.onCounter(new Date(counterStart).toISOString(), new Date(counterEnd).toISOString());
-                setCounterOpen(false);
+            <label>Nuevo inicio<input type="datetime-local" value={counterStart} onChange={(e) => {
+              setCounterStart(e.target.value);
+              setCounterError("");
+              setCounterConflict(false);
+            }} /></label>
+            <label>Nuevo fin<input type="datetime-local" value={counterEnd} onChange={(e) => {
+              setCounterEnd(e.target.value);
+              setCounterError("");
+              setCounterConflict(false);
+            }} /></label>
+            <button disabled={counterSubmitting || counterConflict || !counterStart || !counterEnd || new Date(counterStart) >= new Date(counterEnd)}
+              onClick={async () => {
+                setCounterSubmitting(true);
+                setCounterError("");
+                try {
+                  await props.onCounter(new Date(counterStart).toISOString(), new Date(counterEnd).toISOString());
+                  setCounterOpen(false);
+                } catch (error) {
+                  const message = error instanceof Error ? error.message : String(error);
+                  setCounterError(message);
+                  setCounterConflict(message === "El horario propuesto se superpone con otro evento tuyo.");
+                } finally {
+                  setCounterSubmitting(false);
+                }
               }}>Enviar propuesta</button>
+            {counterError && <p className="counter-error" role="alert">{counterError}</p>}
           </div>
         )}
         {hasFooterActions && (
