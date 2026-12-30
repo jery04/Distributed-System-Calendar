@@ -6,7 +6,7 @@ five-replica Raft cluster and stateless API tier.
 
 ## ⚙️ Responsibilities
 
-- Build and start native replica and API containers without Ray.
+- Build and start native replica and API containers without the retired Ray runtime.
 - Stop the service while retaining its persistent data, or remove the
   deployment using the dedicated lifecycle scripts.
 - Validate local and strict multi-host cluster topology before operation.

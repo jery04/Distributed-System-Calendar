@@ -10,7 +10,7 @@ import pytest  # Imports pytest for implementation support
 
 from server.native.auth import INTERNAL_TOKEN_HEADER  # Imports INTERNAL_TOKEN_HEADER from server.native.auth for implementation support
 from server.native.cluster import NativeRaftCluster  # Imports NativeRaftCluster from server.native.cluster for implementation support
-from server.ray_app.raft_cluster import NoLeaderError  # Imports NoLeaderError from server.ray_app.raft_cluster for implementation support
+from server.core.raft_cluster import NoLeaderError  # Imports NoLeaderError from server.core.raft_cluster for implementation support
 
 CLUSTER_TOKEN = "cluster-contract-internal-token"
 

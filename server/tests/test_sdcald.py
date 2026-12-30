@@ -6,7 +6,7 @@ import pytest  # Imports pytest for implementation support
 
 from server.cmd import sdcald  # Imports sdcald from server.cmd for implementation support
 from server.native.cluster import NativeRaftCluster  # Imports NativeRaftCluster from server.native.cluster for implementation support
-from server.ray_app import api  # Imports api from server.ray_app for implementation support
+from server.core import api  # Imports api from server.core for implementation support
 
 
 @pytest.fixture(autouse=True)

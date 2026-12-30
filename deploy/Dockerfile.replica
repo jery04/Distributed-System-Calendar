@@ -23,7 +23,7 @@ COPY deploy/wheelhouse /wheelhouse
 # 8. Set pip timeout and retry options.
 ARG PIP_ARGS="--timeout 60 --retries 10"
 
-# 9. Explain that these image dependencies omit Ray.
+# 9. Explain that these image dependencies omit the retired Ray runtime.
 # Native replica / API images need PyYAML for cluster.yaml, no Ray dependency.
 
 # 10. Install the API dependencies from the local wheelhouse.

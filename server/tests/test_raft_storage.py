@@ -1,9 +1,9 @@
 """Tests raft storage behavior and its edge cases."""
-from server.ray_app.consensus.clock import FakeClock  # Imports FakeClock from server.ray_app.consensus.clock for implementation support
-from server.ray_app.consensus.messages import AppendEntries, LogEntry, RequestVote  # Imports AppendEntries, LogEntry, RequestVote from server.ray_app.consensus.messages for implementation support
-from server.ray_app.consensus.node import RaftNode, Role  # Imports RaftNode, Role from server.ray_app.consensus.node for implementation support
-from server.ray_app.consensus.storage import SQLiteStorage  # Imports SQLiteStorage from server.ray_app.consensus.storage for implementation support
-from server.ray_app.consensus.transport import InMemoryNetwork  # Imports InMemoryNetwork from server.ray_app.consensus.transport for implementation support
+from server.core.consensus.clock import FakeClock  # Imports FakeClock from server.core.consensus.clock for implementation support
+from server.core.consensus.messages import AppendEntries, LogEntry, RequestVote  # Imports AppendEntries, LogEntry, RequestVote from server.core.consensus.messages for implementation support
+from server.core.consensus.node import RaftNode, Role  # Imports RaftNode, Role from server.core.consensus.node for implementation support
+from server.core.consensus.storage import SQLiteStorage  # Imports SQLiteStorage from server.core.consensus.storage for implementation support
+from server.core.consensus.transport import InMemoryNetwork  # Imports InMemoryNetwork from server.core.consensus.transport for implementation support
 
 
 def entry(index: int, term: int = 1, msg_id: str = "") -> LogEntry:

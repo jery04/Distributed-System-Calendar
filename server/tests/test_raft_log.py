@@ -1,8 +1,8 @@
 """Tests raft log behavior and its edge cases."""
 import pytest  # Imports pytest for implementation support
 
-from server.ray_app.consensus.log import RaftLog  # Imports RaftLog from server.ray_app.consensus.log for implementation support
-from server.ray_app.consensus.messages import LogEntry  # Imports LogEntry from server.ray_app.consensus.messages for implementation support
+from server.core.consensus.log import RaftLog  # Imports RaftLog from server.core.consensus.log for implementation support
+from server.core.consensus.messages import LogEntry  # Imports LogEntry from server.core.consensus.messages for implementation support
 
 
 def make_entry(index: int, term: int = 1, command=None) -> LogEntry:

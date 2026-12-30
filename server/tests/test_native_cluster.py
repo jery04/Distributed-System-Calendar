@@ -13,8 +13,8 @@ from fastapi.testclient import TestClient  # Imports TestClient from fastapi.tes
 from server.native.auth import INTERNAL_TOKEN_HEADER  # Imports INTERNAL_TOKEN_HEADER from server.native.auth for implementation support
 from server.native.cluster import NativeRaftCluster  # Imports NativeRaftCluster from server.native.cluster for implementation support
 from server.native.transport import transport_from_environment  # Imports transport_from_environment from server.native.transport for implementation support
-from server.ray_app import api  # Imports api from server.ray_app for implementation support
-from server.ray_app.raft_cluster import NoLeaderError  # Imports NoLeaderError from server.ray_app.raft_cluster for implementation support
+from server.core import api  # Imports api from server.core for implementation support
+from server.core.raft_cluster import NoLeaderError  # Imports NoLeaderError from server.core.raft_cluster for implementation support
 
 TOKEN = "native-cluster-test-internal-token"
 

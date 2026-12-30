@@ -1150,7 +1150,7 @@ def test_calendar_api_options_survive_two_replica_failures(tmp_path, monkeypatch
     # 3. Load required implementation dependencies
     from pkg.protocol.envelope import Envelope  # Imports Envelope from pkg.protocol.envelope for implementation support
     # 4. Load required implementation dependencies
-    from server.ray_app import api  # Imports api from server.ray_app for implementation support
+    from server.core import api  # Imports api from server.core for implementation support
 
     # 5. Execute the operation
     monkeypatch.setenv(
@@ -1633,7 +1633,7 @@ def test_sdcald_native_runtime_serves_api_against_real_replicas(
     # 1. Load required implementation dependencies
     from server.cmd import sdcald  # Imports sdcald from server.cmd for implementation support
     # 2. Load required implementation dependencies
-    from server.ray_app import api  # Imports api from server.ray_app for implementation support
+    from server.core import api  # Imports api from server.core for implementation support
 
     # 3. Execute the operation
     monkeypatch.setenv(

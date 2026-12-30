@@ -487,8 +487,8 @@ volumes keep their native names; no Ray head or worker exists.
   multi-host placement is defined by `cluster.yaml` and operated per host with
   `sdcalctl` (see the multi-host section above).
 - The Ray ports (`6379`, `8265`) are no longer used or published.
-- The API package path is still `server/ray_app` for compatibility with
-  existing imports, but it contains no Ray dependency or runtime code.
+- The calendar API, state machine, and consensus library live in `server/core`;
+  the package contains no Ray dependency or runtime code.
 - The offline-first UI defaults to same-origin `/api/1..3` bases for the three
   reference APIs and fails over between them automatically; `VITE_API_BASES`
   overrides the list at build time. A custom static host must proxy those

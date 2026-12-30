@@ -4,13 +4,13 @@ import json  # Imports json for implementation support
 
 import pytest  # Imports pytest for implementation support
 
-from server.ray_app.consensus.codec import (  # Imports CODEC_VERSION, CodecError, decode, encode from server.ray_app.consensus.codec for implementation support
+from server.core.consensus.codec import (  # Imports CODEC_VERSION, CodecError, decode, encode from server.core.consensus.codec for implementation support
     CODEC_VERSION,
     CodecError,
     decode,
     encode,
 )
-from server.ray_app.consensus.messages import (  # Imports AppendEntries, AppendEntriesResponse, InstallSnapshot, InstallSnapshotResponse, LogEntry, PreVote, PreVoteResponse, RequestVote, RequestVoteResponse from server.ray_app.consensus.messages for implementation support
+from server.core.consensus.messages import (  # Imports AppendEntries, AppendEntriesResponse, InstallSnapshot, InstallSnapshotResponse, LogEntry, PreVote, PreVoteResponse, RequestVote, RequestVoteResponse from server.core.consensus.messages for implementation support
     AppendEntries,
     AppendEntriesResponse,
     InstallSnapshot,

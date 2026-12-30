@@ -3,9 +3,9 @@ import copy  # Imports copy for implementation support
 
 import pytest  # Imports pytest for implementation support
 
-from server.ray_app import fsm as fsm_module  # Imports fsm from server.ray_app for implementation support
-from server.ray_app.fsm import CalendarFSM  # Imports CalendarFSM from server.ray_app.fsm for implementation support
-from server.ray_app.state import CalendarState  # Imports CalendarState from server.ray_app.state for implementation support
+from server.core import fsm as fsm_module  # Imports fsm from server.core for implementation support
+from server.core.fsm import CalendarFSM  # Imports CalendarFSM from server.core.fsm for implementation support
+from server.core.state import CalendarState  # Imports CalendarState from server.core.state for implementation support
 
 
 def request(msg_id="01J00000000000000000000000", sequence=1, sender="alice", uid=None):

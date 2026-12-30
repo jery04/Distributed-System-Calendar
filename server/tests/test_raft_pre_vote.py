@@ -1,11 +1,11 @@
 """Tests raft pre vote behavior and its edge cases."""
 import random  # Imports random for implementation support
 
-from server.ray_app.consensus.clock import FakeClock  # Imports FakeClock from server.ray_app.consensus.clock for implementation support
-from server.ray_app.consensus.messages import AppendEntries, LogEntry, PreVote  # Imports AppendEntries, LogEntry, PreVote from server.ray_app.consensus.messages for implementation support
-from server.ray_app.consensus.node import RaftNode, Role  # Imports RaftNode, Role from server.ray_app.consensus.node for implementation support
-from server.ray_app.consensus.storage import SQLiteStorage  # Imports SQLiteStorage from server.ray_app.consensus.storage for implementation support
-from server.ray_app.consensus.transport import InMemoryNetwork  # Imports InMemoryNetwork from server.ray_app.consensus.transport for implementation support
+from server.core.consensus.clock import FakeClock  # Imports FakeClock from server.core.consensus.clock for implementation support
+from server.core.consensus.messages import AppendEntries, LogEntry, PreVote  # Imports AppendEntries, LogEntry, PreVote from server.core.consensus.messages for implementation support
+from server.core.consensus.node import RaftNode, Role  # Imports RaftNode, Role from server.core.consensus.node for implementation support
+from server.core.consensus.storage import SQLiteStorage  # Imports SQLiteStorage from server.core.consensus.storage for implementation support
+from server.core.consensus.transport import InMemoryNetwork  # Imports InMemoryNetwork from server.core.consensus.transport for implementation support
 
 
 def cluster(size: int = 5):

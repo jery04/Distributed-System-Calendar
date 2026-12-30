@@ -1,5 +1,5 @@
 """Tests state behavior and its edge cases."""
-from server.ray_app.state import CalendarState  # Imports CalendarState from server.ray_app.state for implementation support
+from server.core.state import CalendarState  # Imports CalendarState from server.core.state for implementation support
 
 
 def command(**overrides):

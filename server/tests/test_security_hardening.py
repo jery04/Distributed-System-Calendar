@@ -10,10 +10,10 @@ from fastapi.testclient import TestClient  # Imports TestClient from fastapi.tes
 
 from pkg.protocol.envelope import Envelope  # Imports Envelope from pkg.protocol.envelope for implementation support
 from server.cmd import sdcald  # Imports sdcald from server.cmd for implementation support
-from server.ray_app import api  # Imports api from server.ray_app for implementation support
-from server.ray_app import auth  # Imports auth from server.ray_app for implementation support
-from server.ray_app.coordinator import Coordinator  # Imports Coordinator from server.ray_app.coordinator for implementation support
-from server.ray_app.ratelimit import SlidingWindowLimiter  # Imports SlidingWindowLimiter from server.ray_app.ratelimit for implementation support
+from server.core import api  # Imports api from server.core for implementation support
+from server.core import auth  # Imports auth from server.core for implementation support
+from server.core.coordinator import Coordinator  # Imports Coordinator from server.core.coordinator for implementation support
+from server.core.ratelimit import SlidingWindowLimiter  # Imports SlidingWindowLimiter from server.core.ratelimit for implementation support
 
 
 def _headers(user="alice"):
@@ -114,7 +114,7 @@ def test_rate_limiter_evicts_oldest_bucket_without_resetting_active_limits(
 ):
     """Verify the limiter stays memory-bounded without failing open globally."""
     # 0. Load required implementation dependencies
-    from server.ray_app import ratelimit  # Imports ratelimit from server.ray_app for implementation support
+    from server.core import ratelimit  # Imports ratelimit from server.core for implementation support
 
     # 1. Execute the operation
     monkeypatch.setattr(ratelimit, "MAX_TRACKED_KEYS", 2)
@@ -384,7 +384,7 @@ def test_command_key_snapshot_failure_fails_closed_without_proposing(
 ):
     """Verify a failed key lookup blocks the command instead of skipping signatures."""
     # 0. Load required implementation dependencies
-    from server.ray_app.raft_cluster import NoLeaderError  # Imports NoLeaderError from server.ray_app.raft_cluster for implementation support
+    from server.core.raft_cluster import NoLeaderError  # Imports NoLeaderError from server.core.raft_cluster for implementation support
 
     # 1. Define a supporting data or behavior type
     class KeyLookupFailingCluster:
@@ -467,7 +467,7 @@ def test_device_keys_survive_snapshot_round_trip(client):
     assert key_id in snapshot["device_keys"]["alice"]
 
     # 4. Load required implementation dependencies
-    from server.ray_app.state import CalendarState  # Imports CalendarState from server.ray_app.state for implementation support
+    from server.core.state import CalendarState  # Imports CalendarState from server.core.state for implementation support
 
     # 5. Update or initialize state
     state = CalendarState()

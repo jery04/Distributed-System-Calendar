@@ -227,9 +227,9 @@ def test_demo_command_works_when_only_alice_is_configured(monkeypatch):
     from fastapi.testclient import TestClient  # Imports TestClient from fastapi.testclient for implementation support
 
     # 1. Load required implementation dependencies
-    from server.ray_app import api  # Imports api from server.ray_app for implementation support
+    from server.core import api  # Imports api from server.core for implementation support
     # 2. Load required implementation dependencies
-    from server.ray_app.coordinator import Coordinator  # Imports Coordinator from server.ray_app.coordinator for implementation support
+    from server.core.coordinator import Coordinator  # Imports Coordinator from server.core.coordinator for implementation support
 
     # 3. Update or initialize state
     script = (DEPLOY / "demo.sh").read_text(encoding="utf-8")

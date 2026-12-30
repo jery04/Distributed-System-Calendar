@@ -1,7 +1,7 @@
 """Tests raft clock behavior and its edge cases."""
 import pytest  # Imports pytest for implementation support
 
-from server.ray_app.consensus.clock import FakeClock  # Imports FakeClock from server.ray_app.consensus.clock for implementation support
+from server.core.consensus.clock import FakeClock  # Imports FakeClock from server.core.consensus.clock for implementation support
 
 
 def test_fake_clock_only_moves_when_advanced():

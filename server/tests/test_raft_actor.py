@@ -1,9 +1,9 @@
 """Tests for the transport seam of a Raft replica."""
 import pytest  # Imports pytest for implementation support
 
-from server.ray_app.consensus.node import Role  # Imports Role from server.ray_app.consensus.node for implementation support
-from server.ray_app.consensus.transport import InMemoryNetwork  # Imports InMemoryNetwork from server.ray_app.consensus.transport for implementation support
-from server.ray_app.raft_actor import RaftReplica  # Imports RaftReplica from server.ray_app.raft_actor for implementation support
+from server.core.consensus.node import Role  # Imports Role from server.core.consensus.node for implementation support
+from server.core.consensus.transport import InMemoryNetwork  # Imports InMemoryNetwork from server.core.consensus.transport for implementation support
+from server.core.raft_actor import RaftReplica  # Imports RaftReplica from server.core.raft_actor for implementation support
 
 
 def test_replica_uses_injected_in_memory_transport(tmp_path):
@@ -79,7 +79,7 @@ def test_leader_without_quorum_does_not_append_evaluate_entries(
     now = [100.0]
     # 1. Execute the operation
     monkeypatch.setattr(
-        "server.ray_app.raft_actor.time.monotonic", lambda: now[0]
+        "server.core.raft_actor.time.monotonic", lambda: now[0]
     )
     # 2. Update or initialize state
     network = InMemoryNetwork()

@@ -1,7 +1,7 @@
 """Tests auth behavior and its edge cases."""
 import hashlib  # Imports hashlib for implementation support
 
-from server.ray_app import auth  # Imports auth from server.ray_app for implementation support
+from server.core import auth  # Imports auth from server.core for implementation support
 
 
 def test_verify_password_hashes_missing_accounts_to_avoid_user_enumeration(

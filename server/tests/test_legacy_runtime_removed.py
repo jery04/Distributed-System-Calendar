@@ -9,12 +9,12 @@ import pytest  # Imports pytest for implementation support
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 REMOVED_SERVER_MODULES = [
-    "server.ray_app.raft_transport",
-    "server.ray_app.raft_supervisor",
-    "server.ray_app.raft_ticker",
-    "server.ray_app.raft_placement",
-    "server.ray_app.raft_startup",
-    "server.ray_app.ray_monitor",
+    "server.core.raft_transport",
+    "server.core.raft_supervisor",
+    "server.core.raft_ticker",
+    "server.core.raft_placement",
+    "server.core.raft_startup",
+    "server.core.ray_monitor",
 ]
 
 REMOVED_TEST_FILES = [
@@ -55,7 +55,7 @@ def test_removed_ray_test_files_are_gone():
 def test_server_package_exports_no_removed_ray_symbols():
     """Verify the package facade only exposes runtime-neutral symbols."""
     # 0. Update or initialize state
-    package = importlib.import_module("server.ray_app")
+    package = importlib.import_module("server.core")
 
     # 1. Iterate through the items
     for updated_name in (

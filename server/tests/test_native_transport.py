@@ -20,14 +20,14 @@ from server.native.transport import (  # Imports DEFAULT_FAILURE_COOLDOWN, DEFAU
     NativeTransport,
     transport_from_environment,
 )
-from server.ray_app.consensus.codec import decode, encode  # Imports decode, encode from server.ray_app.consensus.codec for implementation support
-from server.ray_app.consensus.messages import (  # Imports InstallSnapshot, InstallSnapshotResponse, PreVote, PreVoteResponse from server.ray_app.consensus.messages for implementation support
+from server.core.consensus.codec import decode, encode  # Imports decode, encode from server.core.consensus.codec for implementation support
+from server.core.consensus.messages import (  # Imports InstallSnapshot, InstallSnapshotResponse, PreVote, PreVoteResponse from server.core.consensus.messages for implementation support
     InstallSnapshot,
     InstallSnapshotResponse,
     PreVote,
     PreVoteResponse,
 )
-from server.ray_app.consensus.transport import TransportError  # Imports TransportError from server.ray_app.consensus.transport for implementation support
+from server.core.consensus.transport import TransportError  # Imports TransportError from server.core.consensus.transport for implementation support
 
 
 def free_port():

@@ -22,7 +22,7 @@ from server.native.config import (  # Imports api_config_from_cluster, config_fr
 )
 from server.native.replica import build_replica  # Imports build_replica from server.native.replica for implementation support
 from server.native.tls import create_client_ssl_context, generate_certificates  # Imports create_client_ssl_context, generate_certificates from server.native.tls for implementation support
-from server.ray_app import api  # Imports api from server.ray_app for implementation support
+from server.core import api  # Imports api from server.core for implementation support
 
 
 @pytest.fixture(autouse=True)

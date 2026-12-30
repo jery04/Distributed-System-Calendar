@@ -6,11 +6,11 @@ import time  # Imports time for implementation support
 from fastapi.testclient import TestClient  # Imports TestClient from fastapi.testclient for implementation support
 import pytest  # Imports pytest for implementation support
 
-from server.ray_app import api  # Imports api from server.ray_app for implementation support
-from server.ray_app.api import app  # Imports app from server.ray_app.api for implementation support
-from server.ray_app.coordinator import Coordinator  # Imports Coordinator from server.ray_app.coordinator for implementation support
-from server.ray_app.auth import TokenRegistry  # Imports TokenRegistry from server.ray_app.auth for implementation support
-from server.ray_app.ratelimit import SlidingWindowLimiter  # Imports SlidingWindowLimiter from server.ray_app.ratelimit for implementation support
+from server.core import api  # Imports api from server.core for implementation support
+from server.core.api import app  # Imports app from server.core.api for implementation support
+from server.core.coordinator import Coordinator  # Imports Coordinator from server.core.coordinator for implementation support
+from server.core.auth import TokenRegistry  # Imports TokenRegistry from server.core.auth for implementation support
+from server.core.ratelimit import SlidingWindowLimiter  # Imports SlidingWindowLimiter from server.core.ratelimit for implementation support
 
 
 def command(msg_id):
@@ -680,7 +680,7 @@ def test_invalid_bearer_token_is_401_when_only_the_signer_is_configured(
 def test_signed_token_for_deleted_account_is_401(client):
     """A cryptographically valid token must not revive a deleted account."""
     # 0. Load required implementation dependencies
-    from server.ray_app.auth import TokenSigner  # Imports TokenSigner from server.ray_app.auth for implementation support
+    from server.core.auth import TokenSigner  # Imports TokenSigner from server.core.auth for implementation support
 
     # 1. Update or initialize state
     token = TokenSigner.from_environment().issue("deleted_user")

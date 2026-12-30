@@ -4,8 +4,8 @@ import json  # Imports json for implementation support
 import pytest  # Imports pytest for implementation support
 from fastapi.testclient import TestClient  # Imports TestClient from fastapi.testclient for implementation support
 
-from server.ray_app import api  # Imports api from server.ray_app for implementation support
-from server.ray_app.raft_cluster import NoLeaderError  # Imports NoLeaderError from server.ray_app.raft_cluster for implementation support
+from server.core import api  # Imports api from server.core for implementation support
+from server.core.raft_cluster import NoLeaderError  # Imports NoLeaderError from server.core.raft_cluster for implementation support
 
 
 class FakeCluster:

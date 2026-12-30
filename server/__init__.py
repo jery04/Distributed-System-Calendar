@@ -1,1 +1,1 @@
-"""Servidor Ray de SD Calendario."""
+"""Servidor de SD Calendario."""

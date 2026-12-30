@@ -9,17 +9,17 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Tuple  # Imports An
 
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Response  # Imports Body, Depends, FastAPI, Header, HTTPException, Response from fastapi for implementation support
 
-from server.ray_app.consensus.codec import CodecError, decode, encode  # Imports CodecError, decode, encode from server.ray_app.consensus.codec for implementation support
-from server.ray_app.consensus.messages import AppendEntries  # Imports AppendEntries from server.ray_app.consensus.messages for implementation support
-from server.ray_app.consensus.node import NotLeaderError  # Imports NotLeaderError from server.ray_app.consensus.node for implementation support
-from server.ray_app.consensus.transport import TransportError  # Imports TransportError from server.ray_app.consensus.transport for implementation support
-from server.ray_app.logging_config import get_logger  # Imports get_logger from server.ray_app.logging_config for implementation support
-from server.ray_app.http_security import (  # Imports SecurityMiddleware, max_request_bytes_from_environment from server.ray_app.http_security for implementation support
+from server.core.consensus.codec import CodecError, decode, encode  # Imports CodecError, decode, encode from server.core.consensus.codec for implementation support
+from server.core.consensus.messages import AppendEntries  # Imports AppendEntries from server.core.consensus.messages for implementation support
+from server.core.consensus.node import NotLeaderError  # Imports NotLeaderError from server.core.consensus.node for implementation support
+from server.core.consensus.transport import TransportError  # Imports TransportError from server.core.consensus.transport for implementation support
+from server.core.logging_config import get_logger  # Imports get_logger from server.core.logging_config for implementation support
+from server.core.http_security import (  # Imports SecurityMiddleware, max_request_bytes_from_environment from server.core.http_security for implementation support
     SecurityMiddleware,
     max_request_bytes_from_environment,
 )
-from server.ray_app.fsm import MAX_SYNC_LIMIT, MAX_SYNC_WAIT_SECONDS  # Imports MAX_SYNC_LIMIT, MAX_SYNC_WAIT_SECONDS from server.ray_app.fsm for implementation support
-from server.ray_app.raft_actor import RaftReplica  # Imports RaftReplica from server.ray_app.raft_actor for implementation support
+from server.core.fsm import MAX_SYNC_LIMIT, MAX_SYNC_WAIT_SECONDS  # Imports MAX_SYNC_LIMIT, MAX_SYNC_WAIT_SECONDS from server.core.fsm for implementation support
+from server.core.raft_actor import RaftReplica  # Imports RaftReplica from server.core.raft_actor for implementation support
 
 from .auth import (  # Imports ENV_INTERNAL_TOKEN, INTERNAL_TOKEN_HEADER, InternalAuth, normalize_internal_token, resolve_internal_auth from auth for implementation support
     ENV_INTERNAL_TOKEN,

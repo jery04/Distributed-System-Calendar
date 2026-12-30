@@ -1,7 +1,7 @@
 """Tests raft network behavior and its edge cases."""
 import pytest  # Imports pytest for implementation support
 
-from server.ray_app.consensus.transport import InMemoryNetwork, TransportError  # Imports InMemoryNetwork, TransportError from server.ray_app.consensus.transport for implementation support
+from server.core.consensus.transport import InMemoryNetwork, TransportError  # Imports InMemoryNetwork, TransportError from server.core.consensus.transport for implementation support
 
 
 def test_send_dispatches_to_handler():

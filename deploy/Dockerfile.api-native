@@ -23,7 +23,7 @@ COPY deploy/wheelhouse /wheelhouse
 # 8. Set pip timeout and retry options.
 ARG PIP_ARGS="--timeout 60 --retries 10"
 
-# 9. Identify this image as the native API build without Ray.
+# 9. Identify this image as the native API build without the retired Ray runtime.
 # Native API image: no Ray dependency.
 
 # 10. Install the API dependencies from the local wheelhouse.

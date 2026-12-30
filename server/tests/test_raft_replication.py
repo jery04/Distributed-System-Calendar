@@ -3,11 +3,11 @@ import random  # Imports random for implementation support
 
 import pytest  # Imports pytest for implementation support
 
-from server.ray_app.consensus.clock import FakeClock  # Imports FakeClock from server.ray_app.consensus.clock for implementation support
-from server.ray_app.consensus.node import NotLeaderError, RaftNode, Role  # Imports NotLeaderError, RaftNode, Role from server.ray_app.consensus.node for implementation support
-from server.ray_app.consensus.transport import InMemoryNetwork  # Imports InMemoryNetwork from server.ray_app.consensus.transport for implementation support
-from server.ray_app.fsm import CalendarFSM  # Imports CalendarFSM from server.ray_app.fsm for implementation support
-from server.ray_app.state import CalendarState  # Imports CalendarState from server.ray_app.state for implementation support
+from server.core.consensus.clock import FakeClock  # Imports FakeClock from server.core.consensus.clock for implementation support
+from server.core.consensus.node import NotLeaderError, RaftNode, Role  # Imports NotLeaderError, RaftNode, Role from server.core.consensus.node for implementation support
+from server.core.consensus.transport import InMemoryNetwork  # Imports InMemoryNetwork from server.core.consensus.transport for implementation support
+from server.core.fsm import CalendarFSM  # Imports CalendarFSM from server.core.fsm for implementation support
+from server.core.state import CalendarState  # Imports CalendarState from server.core.state for implementation support
 
 
 class Recorder:

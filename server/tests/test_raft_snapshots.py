@@ -4,12 +4,12 @@ import random  # Imports random for implementation support
 
 import pytest  # Imports pytest for implementation support
 
-from server.ray_app.consensus.clock import FakeClock  # Imports FakeClock from server.ray_app.consensus.clock for implementation support
-from server.ray_app.consensus.messages import InstallSnapshot, LogEntry, RequestVote  # Imports InstallSnapshot, LogEntry, RequestVote from server.ray_app.consensus.messages for implementation support
-from server.ray_app.consensus.node import RaftNode, Role  # Imports RaftNode, Role from server.ray_app.consensus.node for implementation support
-from server.ray_app.consensus.storage import SQLiteStorage  # Imports SQLiteStorage from server.ray_app.consensus.storage for implementation support
-from server.ray_app.consensus.transport import InMemoryNetwork  # Imports InMemoryNetwork from server.ray_app.consensus.transport for implementation support
-from server.ray_app.state import CalendarState  # Imports CalendarState from server.ray_app.state for implementation support
+from server.core.consensus.clock import FakeClock  # Imports FakeClock from server.core.consensus.clock for implementation support
+from server.core.consensus.messages import InstallSnapshot, LogEntry, RequestVote  # Imports InstallSnapshot, LogEntry, RequestVote from server.core.consensus.messages for implementation support
+from server.core.consensus.node import RaftNode, Role  # Imports RaftNode, Role from server.core.consensus.node for implementation support
+from server.core.consensus.storage import SQLiteStorage  # Imports SQLiteStorage from server.core.consensus.storage for implementation support
+from server.core.consensus.transport import InMemoryNetwork  # Imports InMemoryNetwork from server.core.consensus.transport for implementation support
+from server.core.state import CalendarState  # Imports CalendarState from server.core.state for implementation support
 
 
 class Counter:

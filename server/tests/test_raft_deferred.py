@@ -2,15 +2,15 @@
 
 import random  # Imports random for implementation support
 
-from server.ray_app.consensus.clock import FakeClock  # Imports FakeClock from server.ray_app.consensus.clock for implementation support
-from server.ray_app.consensus.messages import (  # Imports AppendEntries, AppendEntriesResponse, PreVoteResponse, RequestVoteResponse from server.ray_app.consensus.messages for implementation support
+from server.core.consensus.clock import FakeClock  # Imports FakeClock from server.core.consensus.clock for implementation support
+from server.core.consensus.messages import (  # Imports AppendEntries, AppendEntriesResponse, PreVoteResponse, RequestVoteResponse from server.core.consensus.messages for implementation support
     AppendEntries,
     AppendEntriesResponse,
     PreVoteResponse,
     RequestVoteResponse,
 )
-from server.ray_app.consensus.node import Outbound, RaftNode, Role  # Imports Outbound, RaftNode, Role from server.ray_app.consensus.node for implementation support
-from server.ray_app.consensus.transport import TransportError  # Imports TransportError from server.ray_app.consensus.transport for implementation support
+from server.core.consensus.node import Outbound, RaftNode, Role  # Imports Outbound, RaftNode, Role from server.core.consensus.node for implementation support
+from server.core.consensus.transport import TransportError  # Imports TransportError from server.core.consensus.transport for implementation support
 
 
 class RecordingTransport:
@@ -438,9 +438,9 @@ def test_late_success_does_not_rewind_match_or_next_index():
 def test_late_install_snapshot_reply_is_discarded_after_step_down():
     """Verify a snapshot reply from a previous term cannot move progress."""
     # 0. Load required implementation dependencies
-    from server.ray_app.consensus.log import RaftLog  # Imports RaftLog from server.ray_app.consensus.log for implementation support
+    from server.core.consensus.log import RaftLog  # Imports RaftLog from server.core.consensus.log for implementation support
     # 1. Load required implementation dependencies
-    from server.ray_app.consensus.messages import InstallSnapshotResponse  # Imports InstallSnapshotResponse from server.ray_app.consensus.messages for implementation support
+    from server.core.consensus.messages import InstallSnapshotResponse  # Imports InstallSnapshotResponse from server.core.consensus.messages for implementation support
 
     # 2. Update or initialize state
     node = elect(make_node()[0])
@@ -488,9 +488,9 @@ def test_late_install_snapshot_reply_is_discarded_after_step_down():
 def test_install_snapshot_reply_advances_and_queues_the_append():
     """Verify a successful snapshot reply moves progress to the next index."""
     # 0. Load required implementation dependencies
-    from server.ray_app.consensus.log import RaftLog  # Imports RaftLog from server.ray_app.consensus.log for implementation support
+    from server.core.consensus.log import RaftLog  # Imports RaftLog from server.core.consensus.log for implementation support
     # 1. Load required implementation dependencies
-    from server.ray_app.consensus.messages import InstallSnapshotResponse  # Imports InstallSnapshotResponse from server.ray_app.consensus.messages for implementation support
+    from server.core.consensus.messages import InstallSnapshotResponse  # Imports InstallSnapshotResponse from server.core.consensus.messages for implementation support
 
     # 2. Update or initialize state
     node = elect(make_node()[0])

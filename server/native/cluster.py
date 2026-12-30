@@ -9,9 +9,9 @@ import threading  # Imports threading for implementation support
 import urllib.parse  # Imports urllib.parse for implementation support
 from typing import Any, Dict, List, Mapping, Optional, Tuple  # Imports Any, Dict, List, Mapping, Optional, Tuple from typing for implementation support
 
-from server.ray_app.consensus.transport import TransportError  # Imports TransportError from server.ray_app.consensus.transport for implementation support
-from server.ray_app.fsm import MAX_SYNC_LIMIT, MAX_SYNC_WAIT_SECONDS  # Imports MAX_SYNC_LIMIT, MAX_SYNC_WAIT_SECONDS from server.ray_app.fsm for implementation support
-from server.ray_app.raft_cluster import NoLeaderError, _run_calendar_query  # Imports NoLeaderError, _run_calendar_query from server.ray_app.raft_cluster for implementation support
+from server.core.consensus.transport import TransportError  # Imports TransportError from server.core.consensus.transport for implementation support
+from server.core.fsm import MAX_SYNC_LIMIT, MAX_SYNC_WAIT_SECONDS  # Imports MAX_SYNC_LIMIT, MAX_SYNC_WAIT_SECONDS from server.core.fsm for implementation support
+from server.core.raft_cluster import NoLeaderError, _run_calendar_query  # Imports NoLeaderError, _run_calendar_query from server.core.raft_cluster for implementation support
 
 from .auth import (  # Imports ENV_INTERNAL_TOKEN, INTERNAL_TOKEN_HEADER, normalize_internal_token from auth for implementation support
     ENV_INTERNAL_TOKEN,

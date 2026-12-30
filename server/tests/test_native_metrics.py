@@ -14,9 +14,9 @@ from fastapi.testclient import TestClient  # Imports TestClient from fastapi.tes
 from server.native.metrics import ReplicaMetrics  # Imports ReplicaMetrics from server.native.metrics for implementation support
 from server.native.auth import InternalAuth  # Imports InternalAuth from server.native.auth for implementation support
 from server.native.replica import ReplicaRuntime, create_replica_app  # Imports ReplicaRuntime, create_replica_app from server.native.replica for implementation support
-from server.ray_app.consensus.codec import encode  # Imports encode from server.ray_app.consensus.codec for implementation support
-from server.ray_app.consensus.messages import AppendEntries, PreVote, PreVoteResponse  # Imports AppendEntries, PreVote, PreVoteResponse from server.ray_app.consensus.messages for implementation support
-from server.ray_app.consensus.node import NotLeaderError  # Imports NotLeaderError from server.ray_app.consensus.node for implementation support
+from server.core.consensus.codec import encode  # Imports encode from server.core.consensus.codec for implementation support
+from server.core.consensus.messages import AppendEntries, PreVote, PreVoteResponse  # Imports AppendEntries, PreVote, PreVoteResponse from server.core.consensus.messages for implementation support
+from server.core.consensus.node import NotLeaderError  # Imports NotLeaderError from server.core.consensus.node for implementation support
 
 
 class FakeNode:
@@ -649,7 +649,7 @@ def test_runtime_releases_the_lock_while_sending_rpcs():
 def test_runtime_skips_failed_sends_and_keeps_going():
     """Verify a transport failure does not stop the deferred round loop."""
     # 0. Load required implementation dependencies
-    from server.ray_app.consensus.transport import TransportError  # Imports TransportError from server.ray_app.consensus.transport for implementation support
+    from server.core.consensus.transport import TransportError  # Imports TransportError from server.core.consensus.transport for implementation support
 
     # 1. Update or initialize state
     replica = DeferredReplica(error=TransportError("raft: n1 is down"))

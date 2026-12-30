@@ -9,9 +9,10 @@ synchronization. Browser and Python clients submit commands through an HTTP
 API. Five Raft replicas maintain the authoritative state; three stateless API
 processes provide interchangeable entry points.
 
-This report documents the implemented native runtime. The `server/ray_app/`
-package path remains for compatibility and historical reasons; the current
-runtime does not depend on Ray or an external coordinator.
+This report documents the implemented native runtime. The `server/core/`
+package holds the runtime-independent calendar API, state machine, and Raft
+consensus library; the current runtime does not depend on Ray or an external
+coordinator.
 
 The following guarantees are deliberately distinguished:
 
@@ -72,18 +73,18 @@ its containers isolate process and data lifecycles, not physical host failure.
 
 | Component | Implementation | Responsibility |
 | --- | --- | --- |
-| Public API | `server/ray_app/api.py`, `server/cmd/sdcald.py` | Authentication, request validation, business-query routes, readiness, and HTTP error mapping. |
+| Public API | `server/core/api.py`, `server/cmd/sdcald.py` | Authentication, request validation, business-query routes, readiness, and HTTP error mapping. |
 | API cluster facade | `server/native/cluster.py` | Leader discovery, proposal forwarding, quorum checks, and replicated-state reads over pooled HTTP connections. |
 | Replica runtime | `server/native/replica.py`, `server/cmd/sdcal_replica.py` | One process per replica; serializes consensus work, runs ticks, dispatches RPCs, and exposes authenticated internal endpoints. |
-| Raft implementation | `server/ray_app/consensus/` and `server/ray_app/raft_actor.py` | Election, replication, commit, snapshots, recovery, and application callbacks. |
-| Calendar state machine | `server/ray_app/fsm.py`, `server/ray_app/state.py` | Deterministic account, event, attendance, sharing, availability, and sync behavior. |
-| Durable storage | `server/ray_app/consensus/storage.py`, `pkg/security.py` | SQLite metadata, encrypted log entries, snapshots, and recovery. |
+| Raft implementation | `server/core/consensus/` and `server/core/raft_actor.py` | Election, replication, commit, snapshots, recovery, and application callbacks. |
+| Calendar state machine | `server/core/fsm.py`, `server/core/state.py` | Deterministic account, event, attendance, sharing, availability, and sync behavior. |
+| Durable storage | `server/core/consensus/storage.py`, `pkg/security.py` | SQLite metadata, encrypted log entries, snapshots, and recovery. |
 | Shared protocol | `pkg/protocol/` | Envelope validation, command codes, canonical serialization, and signature input. |
 | Python client | `client/outbox.py` | Encrypted local queue, retries, conflict handling, and cursor-based reconciliation. |
 | Web client | `ui/src/` | Calendar interface, browser-local projection and queue, command signing, API failover, and sync. |
 | Cluster operations | `server/native/config.py`, `server/native/ctl.py`, `server/cmd/sdcalctl.py` | Configuration checks, strict placement, certificate generation, process lifecycle, and status. |
 
-`server/ray_app/coordinator.py` provides an in-process development mode. It
+`server/core/coordinator.py` provides an in-process development mode. It
 applies the same calendar state machine without a replicated cluster; its
 memory state is lost when that process exits. It is not the production
 consensus path.

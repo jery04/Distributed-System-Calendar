@@ -9,8 +9,8 @@ import urllib.parse  # Imports urllib.parse for implementation support
 import urllib.request  # Imports urllib.request for implementation support
 from typing import Any, Dict, Mapping, Optional  # Imports Any, Dict, Mapping, Optional from typing for implementation support
 
-from server.ray_app.consensus.codec import CodecError, decode, encode  # Imports CodecError, decode, encode from server.ray_app.consensus.codec for implementation support
-from server.ray_app.consensus.transport import TransportError  # Imports TransportError from server.ray_app.consensus.transport for implementation support
+from server.core.consensus.codec import CodecError, decode, encode  # Imports CodecError, decode, encode from server.core.consensus.codec for implementation support
+from server.core.consensus.transport import TransportError  # Imports TransportError from server.core.consensus.transport for implementation support
 
 from .auth import (  # Imports ENV_INTERNAL_TOKEN, INTERNAL_TOKEN_HEADER, normalize_internal_token from auth for implementation support
     ENV_INTERNAL_TOKEN,

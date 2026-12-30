@@ -5,11 +5,11 @@ import random  # Imports random for implementation support
 import re  # Imports re for implementation support
 from itertools import combinations  # Imports combinations from itertools for implementation support
 
-from server.ray_app.consensus.clock import FakeClock  # Imports FakeClock from server.ray_app.consensus.clock for implementation support
-from server.ray_app.consensus.node import RaftNode, Role  # Imports RaftNode, Role from server.ray_app.consensus.node for implementation support
-from server.ray_app.consensus.transport import InMemoryNetwork  # Imports InMemoryNetwork from server.ray_app.consensus.transport for implementation support
-from server.ray_app.fsm import CalendarFSM  # Imports CalendarFSM from server.ray_app.fsm for implementation support
-from server.ray_app.logging_config import _formatter  # Imports _formatter from server.ray_app.logging_config for implementation support
+from server.core.consensus.clock import FakeClock  # Imports FakeClock from server.core.consensus.clock for implementation support
+from server.core.consensus.node import RaftNode, Role  # Imports RaftNode, Role from server.core.consensus.node for implementation support
+from server.core.consensus.transport import InMemoryNetwork  # Imports InMemoryNetwork from server.core.consensus.transport for implementation support
+from server.core.fsm import CalendarFSM  # Imports CalendarFSM from server.core.fsm for implementation support
+from server.core.logging_config import _formatter  # Imports _formatter from server.core.logging_config for implementation support
 
 
 def cluster(size: int = 5):

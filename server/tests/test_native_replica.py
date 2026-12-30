@@ -21,9 +21,9 @@ from server.native.lock import DatabaseLock, DatabaseLockError  # Imports Databa
 from server.native.auth import INTERNAL_TOKEN_HEADER, InternalAuth  # Imports INTERNAL_TOKEN_HEADER, InternalAuth from server.native.auth for implementation support
 from server.native.replica import ReplicaRuntime, create_replica_app  # Imports ReplicaRuntime, create_replica_app from server.native.replica for implementation support
 from server.native.transport import NativeTransport  # Imports NativeTransport from server.native.transport for implementation support
-from server.ray_app.consensus.codec import decode, encode  # Imports decode, encode from server.ray_app.consensus.codec for implementation support
-from server.ray_app.consensus.messages import PreVote, PreVoteResponse  # Imports PreVote, PreVoteResponse from server.ray_app.consensus.messages for implementation support
-from server.ray_app.raft_actor import RaftReplica  # Imports RaftReplica from server.ray_app.raft_actor for implementation support
+from server.core.consensus.codec import decode, encode  # Imports decode, encode from server.core.consensus.codec for implementation support
+from server.core.consensus.messages import PreVote, PreVoteResponse  # Imports PreVote, PreVoteResponse from server.core.consensus.messages for implementation support
+from server.core.raft_actor import RaftReplica  # Imports RaftReplica from server.core.raft_actor for implementation support
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 

@@ -7,8 +7,8 @@ import stat  # Imports stat for implementation support
 import pytest  # Imports pytest for implementation support
 
 from client.outbox import Outbox  # Imports Outbox from client.outbox for implementation support
-from server.ray_app.consensus.messages import LogEntry  # Imports LogEntry from server.ray_app.consensus.messages for implementation support
-from server.ray_app.consensus.storage import SQLiteStorage  # Imports SQLiteStorage from server.ray_app.consensus.storage for implementation support
+from server.core.consensus.messages import LogEntry  # Imports LogEntry from server.core.consensus.messages for implementation support
+from server.core.consensus.storage import SQLiteStorage  # Imports SQLiteStorage from server.core.consensus.storage for implementation support
 
 
 def sample_command(msg_id="01J00000000000000000000001"):

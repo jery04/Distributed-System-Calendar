@@ -1,5 +1,5 @@
 """Tests dedupe behavior and its edge cases."""
-from server.ray_app.fsm import CalendarFSM  # Imports CalendarFSM from server.ray_app.fsm for implementation support
+from server.core.fsm import CalendarFSM  # Imports CalendarFSM from server.core.fsm for implementation support
 
 
 def test_same_msg_id_is_applied_once():

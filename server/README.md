@@ -38,7 +38,7 @@ server/
 |   |-- lock.py            Exclusive replica database lock
 |   |-- metrics.py         Replica-local diagnostic metrics
 |   `-- ctl.py             Host process and cluster operations
-|-- ray_app/
+|-- core/
 |   |-- api.py             Public FastAPI routes
 |   |-- auth.py            Account and Bearer-token authentication
 |   |-- fsm.py             Deterministic calendar state machine
@@ -62,9 +62,11 @@ server/
 `-- README.md
 ```
 
-The `ray_app/` package name is historical. The current production deployment
-uses the native process runtime in `server/native/`; it does not require the
-Ray framework.
+The `core/` package holds the runtime-independent calendar API, state machine,
+authentication/security helpers, and Raft consensus library shared by the API
+and native replica processes. The current production deployment uses the
+native process runtime in `server/native/`; it does not require the Ray
+framework.
 
 ## ▶️ Runtime shape
 

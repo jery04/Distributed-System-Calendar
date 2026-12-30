@@ -23,9 +23,9 @@ from server.native.profiles import (  # Imports TimeoutProfile, get_timeout_prof
 from server.native.replica import build_replica  # Imports build_replica from server.native.replica for implementation support
 from server.native.tls import generate_certificates  # Imports generate_certificates from server.native.tls for implementation support
 from server.native.transport import NativeTransport  # Imports NativeTransport from server.native.transport for implementation support
-from server.ray_app.consensus.codec import encode  # Imports encode from server.ray_app.consensus.codec for implementation support
-from server.ray_app.consensus.messages import PreVote, PreVoteResponse  # Imports PreVote, PreVoteResponse from server.ray_app.consensus.messages for implementation support
-from server.ray_app.consensus.transport import TransportError  # Imports TransportError from server.ray_app.consensus.transport for implementation support
+from server.core.consensus.codec import encode  # Imports encode from server.core.consensus.codec for implementation support
+from server.core.consensus.messages import PreVote, PreVoteResponse  # Imports PreVote, PreVoteResponse from server.core.consensus.messages for implementation support
+from server.core.consensus.transport import TransportError  # Imports TransportError from server.core.consensus.transport for implementation support
 
 
 def cluster_payload(tmp_path: Path, profile: str = "wan") -> dict:

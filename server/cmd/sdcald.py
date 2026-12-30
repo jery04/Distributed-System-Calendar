@@ -10,7 +10,7 @@ from typing import Any, Dict, Mapping, Optional, Sequence  # Imports Any, Dict, 
 
 import uvicorn  # Imports uvicorn for implementation support
 
-from server.ray_app import auth as api_auth  # Imports auth from server.ray_app for implementation support
+from server.core import auth as api_auth  # Imports auth from server.core for implementation support
 
 ENV_RAFT_PEERS = "SDCAL_RAFT_PEERS"
 ENV_AUTH_SECRET = "SDCAL_AUTH_SECRET"
@@ -308,7 +308,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     args = parser.parse_args(argv)
 
     # 3. Load required implementation dependencies
-    from server.ray_app.api import set_cluster  # Imports set_cluster from server.ray_app.api for implementation support
+    from server.core.api import set_cluster  # Imports set_cluster from server.core.api for implementation support
 
     # 4. Update or initialize state
     api_config = None
@@ -348,7 +348,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         set_cluster(native_cluster)
 
     # 9. Load required implementation dependencies
-    from server.ray_app.api import app  # Imports app from server.ray_app.api for implementation support
+    from server.core.api import app  # Imports app from server.core.api for implementation support
 
     # 10. Update or initialize state
     runtime_secrets = False

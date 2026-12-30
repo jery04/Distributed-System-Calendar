@@ -9,8 +9,8 @@ from server.native.auth import (  # Imports INTERNAL_TOKEN_HEADER, InternalAuth,
     resolve_internal_auth,
 )
 from server.native.replica import ReplicaRuntime, create_replica_app  # Imports ReplicaRuntime, create_replica_app from server.native.replica for implementation support
-from server.ray_app.consensus.codec import encode  # Imports encode from server.ray_app.consensus.codec for implementation support
-from server.ray_app.consensus.messages import PreVote, PreVoteResponse  # Imports PreVote, PreVoteResponse from server.ray_app.consensus.messages for implementation support
+from server.core.consensus.codec import encode  # Imports encode from server.core.consensus.codec for implementation support
+from server.core.consensus.messages import PreVote, PreVoteResponse  # Imports PreVote, PreVoteResponse from server.core.consensus.messages for implementation support
 
 TOKEN = "internal-test-token-that-is-long-enough"
 
