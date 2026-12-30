@@ -38,7 +38,7 @@ in the following sections. The **Online / Offline** indicator shows the
 connection status with the service.
 
 The left panel contains shortcuts and filters; this section only identifies
-where they are. Their full behavior is covered in section 5.
+where they are. Their full behavior is covered in section 6.
 
 Colors help distinguish an item's type and origin, but they do not all mean
 the same thing:
@@ -82,9 +82,30 @@ change how the same events are arranged:
 
 Changing the view changes the presentation; it does not create, move, or
 delete events. In Day and Week views, you can select an empty interval to
-start an event; the drag gesture is described in section 8.
+start an event; the drag gesture is described in section 9.
 
-## 4. 🌗 Switch between light and dark mode
+## 4. 🔎 Find an event
+
+![Event search results showing event titles, descriptions, type icons, and shared-calendar owners](../ui/ui-screenshots/event%20finder.png)
+
+The search field sits next to the calendar-view selector in the top bar. Type
+part of an event's title or description to find matching events available to
+you. Matching ignores capitalization and accents, and leading or trailing
+spaces in the query are ignored. Results appear below the field while it is
+focused; if nothing matches, the list says **No se encontraron eventos**.
+
+Each result shows the event title and description; missing values appear as
+**Evento sin título** or **Sin descripción**. The icon identifies the event
+type: the **person** icon means a personal event, and the **two-person** icon
+means a group meeting. A colored, outlined username badge identifies the
+owner of a shared event; its color distinguishes that person, not their
+invitation response. The badge is omitted for your own events.
+
+Select a result to open its details; the search field is then cleared and the
+results close. The **X** in the search field clears the query, **Escape**
+closes the results, and clicking outside the search closes them.
+
+## 5. 🌗 Switch between light and dark mode
 
 ![Day view in light mode](../ui/ui-screenshots/light%20day.png)
 
@@ -94,7 +115,7 @@ light mode; in light mode, the moon switches back to dark mode. This changes
 the appearance of the entire interface, not the calendar content, and the
 preference is saved in that browser.
 
-## 5. 🧭 Everything you can do in the left panel
+## 6. 🧭 Everything you can do in the left panel
 
 <table>
 <tr>
@@ -105,7 +126,7 @@ preference is saved in that browser.
 
 <p>The panel organizes calendar navigation and visibility. From top to bottom, its controls are:</p>
 <ul>
-<li><strong>Create:</strong> opens the personal event and group meeting options. Choosing a type and creating an event from the grid are explained in more detail in section 8.</li>
+<li><strong>Create:</strong> opens the personal event and group meeting options. Choosing a type and creating an event from the grid are explained in more detail in section 9.</li>
 <li><strong>Mini calendar:</strong> the arrows change the month, and selecting a date moves the main view to that day. Dimmed dates belong to the previous or next month; the selected date and current day are highlighted.</li>
 <li><strong>Default layers:</strong>
   <ul>
@@ -115,19 +136,19 @@ preference is saved in that browser.
   Unchecking a layer only hides it from the view; it does not delete events. Default layers cannot be deleted.
 </li>
 <li><strong>Custom layers:</strong> the screenshot shows <em>Health</em> and <em>Hobbies</em>. These are additional categories created by the user to classify events. Each has its own color, a checkbox to show or hide it, a share button, and a delete button. Deleting a layer requires confirmation and removes it from the list; it is not a command to bulk-delete all events.</li>
-<li><strong>+</strong>, next to Layers, opens the form for creating a custom layer. Its screen and fields are described in section 6.</li>
+<li><strong>+</strong>, next to Layers, opens the form for creating a custom layer. Its screen and fields are described in section 7.</li>
 <li><strong>Show canceled / expired:</strong> controls whether these items are included in the view. Turning it off hides them; it does not change an event's saved status.</li>
 <li><strong>Friends:</strong> each person has a distinct color. Marking a friend as visible allows shared-calendar information to appear according to the permission granted; unchecking the friend hides it. The row label shows <em>Visible</em> or <em>Hidden</em>. The color distinguishes the person; it does not indicate whether they accepted an invitation.</li>
 <li><strong>Search friends</strong> (magnifying glass) opens a username filter. The list narrows as you type; close the search with the X.</li>
 <li><strong>Invitations:</strong> the counter includes pending group-meeting and shared-calendar invitations. A meeting invitation opens its details so you can review and respond. A calendar invitation lets you accept or decline access; after accepting, the calendar appears under Friends, subject to the permission granted.</li>
 </ul>
-<p>The layer share buttons open per-person permissions; section 7 explains each option.</p>
+<p>The layer share buttons open per-person permissions; section 8 explains each option.</p>
 
 </td>
 </tr>
 </table>
 
-## 6. 🎨 Create a custom calendar or layer
+## 7. 🎨 Create a custom calendar or layer
 
 ![Dialog for creating a layer with a name and color selector](../ui/ui-screenshots/create%20calendar.png)
 
@@ -146,7 +167,7 @@ them visually without mixing them with other categories.
 A layer is not an event by itself: it is a category to which personal events
 or meetings can be assigned.
 
-## 7. 🤝 Share a calendar
+## 8. 🤝 Share a calendar
 
 ![Share dialog with recipients and individual permissions](../ui/ui-screenshots/share%20calendar.png)
 
@@ -174,9 +195,9 @@ a custom layer.
   changes.
 
 Recipients must accept an invitation before they can see the calendar under
-Friends. Section 14 explains how to respond.
+Friends. Section 15 explains how to respond.
 
-## 8. 🖱️ Choose an event type and select a time
+## 9. 🖱️ Choose an event type and select a time
 
 ![Create menu with personal event and group meeting options](../ui/ui-screenshots/event%20selector.png)
 
@@ -197,7 +218,7 @@ Clicking an existing block opens its details. This differs from clicking an
 empty slot: an existing block can be viewed or responded to, while an empty
 slot starts a new event.
 
-## 9. ✍️ Create a personal event
+## 10. ✍️ Create a personal event
 
 ![Personal event form with calendar, time, visibility, and availability](../ui/ui-screenshots/add%20personal%20event.png)
 
@@ -230,12 +251,12 @@ The **Personal event** tab contains these fields:
 - **Save** creates the event or saves changes when editing it. **Cancel** or
   the X discards the form changes.
 
-## 10. 👥 Create a group meeting
+## 11. 👥 Create a group meeting
 
 ![Meeting form with location, participants, and confirmation rule](../ui/ui-screenshots/add%20meeting%20event.png)
 
 The **Title**, **Description**, **Custom calendar**, **Start**, and **End**
-fields have the same purpose as in a personal event (section 9). A meeting
+fields have the same purpose as in a personal event (section 10). A meeting
 also has:
 
 - **Location**: the meeting place or reference, such as a room.
@@ -257,7 +278,7 @@ also has:
   and the selected rule determine whether it remains pending, is confirmed,
   or is not confirmed. **Cancel** and the X discard the edits.
 
-## 11. 🗳️ Review a meeting and vote
+## 12. 🗳️ Review a meeting and vote
 
 ![Meeting details with attendance, votes, and organizer actions](../ui/ui-screenshots/vote%20session.png)
 
@@ -270,7 +291,7 @@ While the meeting is accepting responses, a participant can choose:
 - **Accept** to confirm attendance.
 - **Decline** to indicate they will not attend.
 - **Maybe** to give a tentative response.
-- **Propose another time** to submit an alternative; see section 12.
+- **Propose another time** to submit an alternative; see section 13.
 
 Depending on the meeting's status, the organizer may also have these actions:
 
@@ -282,10 +303,10 @@ Depending on the meeting's status, the organizer may also have these actions:
   personal event.
 
 If there are time proposals, the details list each proposal's author and
-interval. The organizer can decide on them there; section 13 describes those
+interval. The organizer can decide on them there; section 14 describes those
 controls.
 
-## 12. 🔁 Propose another time
+## 13. 🔁 Propose another time
 
 ![Form with a new start and end time for proposing a reschedule](../ui/ui-screenshots/reschedule.png)
 
@@ -298,7 +319,7 @@ start.
 does not move the original meeting or confirm attendance. **Accept**,
 **Decline**, and **Maybe** remain separate responses.
 
-## 13. 📋 Review time proposals
+## 14. 📋 Review time proposals
 
 ![List of alternative times with actions to accept or decline them](../ui/ui-screenshots/time%20proposals.png)
 
@@ -314,7 +335,7 @@ Participants see their own proposals; the organizer can review proposals they
 receive. Re-anchoring an alternative is the action that changes the official
 meeting time.
 
-## 14. 📩 Respond to a shared-calendar invitation
+## 15. 📩 Respond to a shared-calendar invitation
 
 ![Invitation to view a shared calendar with accept and decline options](../ui/ui-screenshots/calendar%20request.png)
 
@@ -328,9 +349,9 @@ makes it available under **Friends**.
 
 This screenshot shows an invitation to view a calendar, not a meeting
 invitation. Meeting invitations open in the event details and offer the
-responses described in section 11.
+responses described in section 12.
 
-## 15. 🚪 Sign out
+## 16. 🚪 Sign out
 
 ![Account menu showing the user and the sign-out action](../ui/ui-screenshots/logout%20menu.png)
 
