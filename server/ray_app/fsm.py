@@ -57,14 +57,9 @@ def masked_event_view_for_user(
         return None
 
     # 6. Update or initialize state
-    shares = event_calendar_shares(event, calendar_shares)
-    # 7. Update or initialize state
-    permissions = [
-        share_permission_for_user(share, user_id)
-        for share in shares
-    ]
+    permission = effective_event_share_permission(event, user_id, calendar_shares)
     # 8. Apply conditional handling
-    if not permissions:
+    if permission is None:
         if event.get("visibility", payload.get("visibility", "public")) == "private":
             if user_id in event.get("participants", []):
                 return {
@@ -83,7 +78,7 @@ def masked_event_view_for_user(
         return None
 
     # 9. Apply conditional handling
-    if "freebusy" in permissions:
+    if permission == "freebusy":
         if event.get("state") in ("CANCELLED", "EXPIRED", "NOT_CONFIRMED"):
             return None
         view = {
@@ -102,7 +97,7 @@ def masked_event_view_for_user(
         return view
     # 10. Apply conditional handling
     if event.get("visibility", payload.get("visibility", "public")) == "private":
-        if any(permission in ("details", "edit") for permission in permissions):
+        if permission in ("details", "edit"):
             return {
                 "uid": event["uid"],
                 "start": start,
@@ -113,7 +108,7 @@ def masked_event_view_for_user(
                 "calendar_id": payload.get("calendar_id"),
                 "masked": True,
                 "is_private": True,
-                "permission": "details" if "details" in permissions else "edit",
+                "permission": permission,
             }
     # 11. Return the prepared result
     return None
@@ -139,12 +134,7 @@ def event_view_for_user(
         payload.get("visibility", "public") if isinstance(payload, dict) else "public",
     )
     # 4. Update or initialize state
-    shares = event_calendar_shares(event, calendar_shares or {})
-    # 5. Update or initialize state
-    permissions = [
-        share_permission_for_user(share, user_id)
-        for share in shares
-    ]
+    permission = effective_event_share_permission(event, user_id, calendar_shares or {})
     # 6. Apply conditional handling
     if visibility == "private":
         if user_id in event.get("participants", []):
@@ -159,9 +149,7 @@ def event_view_for_user(
         _without_owner_only_event_fields(view)
         if isinstance(payload, dict) and payload.get("hide_from_freebusy") is True:
             view["availability_hidden"] = True
-        elif isinstance(payload, dict) and any(
-            permission in ("details", "edit") for permission in permissions
-        ):
+        elif isinstance(payload, dict) and permission in ("details", "edit"):
             view["availability"] = (
                 "available" if payload.get("availability") == "free" else "busy"
             )
@@ -178,20 +166,26 @@ def event_calendar_shares(
     payload = event.get("payload")
     # 1. Update or initialize state
     calendar_id = payload.get("calendar_id") if isinstance(payload, dict) else None
+    event_kind = event.get("kind")
+    if event_kind not in ("personal", "group") and isinstance(payload, dict):
+        event_kind = payload.get("kind")
+    if event_kind not in ("personal", "group"):
+        event_kind = None
     # 2. Apply conditional handling
     if not isinstance(calendar_id, str):
-        calendar_id = (
-            event.get("kind")
-            if event.get("kind") in ("personal", "group")
-            else None
-        )
+        calendar_id = event_kind
     # 3. Apply conditional handling
     if calendar_id is None:
         return []
+    calendar_ids = [calendar_id]
+    if event_kind == "personal":
+        calendar_ids.append("personal")
+    elif event_kind == "group":
+        calendar_ids.append("group")
     # 4. Update or initialize state
     owners = [event.get("organizer")]
     # 5. Apply conditional handling
-    if event.get("kind") == "group" and calendar_id == "group":
+    if event_kind == "group" and "group" in calendar_ids:
         participants = event.get("participants", [])
         if isinstance(participants, list):
             owners.extend(participants)
@@ -202,9 +196,16 @@ def event_calendar_shares(
         owner_shares = calendar_shares.get(owner)
         if not isinstance(owner_shares, dict):
             continue
-        share = owner_shares.get(calendar_id)
-        if isinstance(share, dict):
-            shares.append(share)
+        for shared_calendar_id in dict.fromkeys(calendar_ids):
+            if (
+                event_kind == "group"
+                and shared_calendar_id != "group"
+                and owner != event.get("organizer")
+            ):
+                continue
+            share = owner_shares.get(shared_calendar_id)
+            if isinstance(share, dict):
+                shares.append({**share, "_owner": owner})
     # 8. Return the prepared result
     return shares
 
@@ -240,6 +241,53 @@ def share_permission_for_user(
     return "edit" if permission == "edit" else None
 
 
+def effective_event_share_permission(
+    event: Dict[str, Any],
+    user_id: str,
+    calendar_shares: Dict[str, Dict[str, Dict[str, Any]]],
+) -> Optional[str]:
+    """Resolve event share access while enforcing calendar and organizer rules."""
+    permission_rank = {"freebusy": 0, "details": 1, "edit": 2}
+    payload = event.get("payload")
+    event_kind = event.get("kind")
+    if event_kind not in ("personal", "group") and isinstance(payload, dict):
+        event_kind = payload.get("kind")
+    if (
+        event_kind == "group"
+        and event.get("state") in ("PROPOSED", "NOT_CONFIRMED")
+    ):
+        return None
+    calendar_id = payload.get("calendar_id") if isinstance(payload, dict) else None
+    if (
+        event_kind in ("personal", "group")
+        and isinstance(calendar_id, str)
+        and calendar_id != ("group" if event_kind == "group" else "personal")
+    ):
+        owner_shares = calendar_shares.get(event.get("organizer"), {})
+        assigned_share = (
+            owner_shares.get(calendar_id)
+            if isinstance(owner_shares, dict)
+            else None
+        )
+        if isinstance(assigned_share, dict):
+            assigned_permission = share_permission_for_user(assigned_share, user_id)
+            if assigned_permission is not None:
+                return assigned_permission
+
+    permissions = []
+    for share in event_calendar_shares(event, calendar_shares):
+        permission = share_permission_for_user(share, user_id)
+        if (
+            event_kind == "group"
+            and permission == "edit"
+            and share.get("_owner") != event.get("organizer")
+        ):
+            permission = "details"
+        if permission is not None:
+            permissions.append(permission)
+    return min(permissions, key=permission_rank.__getitem__) if permissions else None
+
+
 def freebusy_event_view_for_user(
     event: Dict[str, Any],
     user_id: str,
@@ -268,10 +316,7 @@ def freebusy_event_view_for_user(
     if not isinstance(start, str) or not isinstance(end, str):
         return None
     # 7. Apply conditional handling
-    if not any(
-        share_permission_for_user(share, user_id) == "freebusy"
-        for share in event_calendar_shares(event, calendar_shares)
-    ):
+    if effective_event_share_permission(event, user_id, calendar_shares) != "freebusy":
         return None
     # 8. Update or initialize state
     view = {
@@ -1820,21 +1865,20 @@ class CalendarFSM:
             payload.get("visibility", "public") if isinstance(payload, dict) else "public",
         )
         # 5. Update or initialize state
-        shares = event_calendar_shares(event, self.calendar_shares)
-        # 6. Update or initialize state
-        permissions = [
-            share_permission_for_user(share, user_id)
-            for share in shares
-        ]
+        permission = effective_event_share_permission(
+            event,
+            user_id,
+            self.calendar_shares,
+        )
         # 7. Apply conditional handling
         if self._event_involves(event, user_id):
             return True
         # 8. Apply conditional handling
-        if "freebusy" in permissions:
+        if permission == "freebusy":
             return False
         # 9. Apply conditional handling
         if visibility == "private":
-            return any(permission in ("details", "edit") for permission in permissions)
+            return permission in ("details", "edit")
         # 10. Return the prepared result
         return self._can_view_event(event, user_id)
 
@@ -1852,20 +1896,19 @@ class CalendarFSM:
             payload.get("visibility", "public") if isinstance(payload, dict) else "public",
         )
         # 3. Update or initialize state
-        shares = event_calendar_shares(event, self.calendar_shares)
-        # 4. Update or initialize state
-        permissions = [
-            share_permission_for_user(share, user_id)
-            for share in shares
-        ]
+        permission = effective_event_share_permission(
+            event,
+            user_id,
+            self.calendar_shares,
+        )
         # 5. Apply conditional handling
         if self._event_involves(event, user_id):
             return True
         # 6. Apply conditional handling
-        if "freebusy" in permissions:
+        if permission == "freebusy":
             return False
         # 7. Return the prepared result
-        return any(permission in ("details", "edit") for permission in permissions)
+        return permission in ("details", "edit")
 
     # 37. Define a supporting implementation
     def _can_edit_event(self, event: Dict[str, Any], user_id: str) -> bool:
@@ -1888,12 +1931,11 @@ class CalendarFSM:
         ):
             return False
         # 4. Return the prepared result
-        return bool(
-            any(
-                share_permission_for_user(share, user_id) == "edit"
-                for share in event_calendar_shares(event, self.calendar_shares)
-            )
-        )
+        return effective_event_share_permission(
+            event,
+            user_id,
+            self.calendar_shares,
+        ) == "edit"
 
     # 38. Define a supporting implementation
     def _shares_for(self, user_id: str) -> List[Dict[str, Any]]:

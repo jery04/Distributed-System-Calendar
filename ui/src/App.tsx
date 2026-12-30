@@ -15,7 +15,7 @@ import { ulid } from "./lib/canonical";  // Imports implementation dependencies
 import { devicePublicKeyFor, ensureDeviceKeys, keyIdFor, signEnvelope } from "./lib/crypto";  // Imports implementation dependencies
 import { getCursor, getOutbox, advanceCursor, enqueue, updateOutbox } from "./lib/outbox";  // Imports implementation dependencies
 import { applyCommand, availability, getStatus, registerDeviceKey, searchUsers, sync as syncServer, validateSession, validateUser, ApiError } from "./lib/api";  // Imports implementation dependencies
-import { isEventCalendarVisible, isEventVisibleToUser, maskDeclinedSharedEvent } from "./lib/calendars";  // Imports implementation dependencies
+import { eventCalendarPermission, isEventCalendarVisible, isEventVisibleToUser, maskDeclinedSharedEvent } from "./lib/calendars";  // Imports implementation dependencies
 import { clearUserLocalData } from "./lib/userStorage";  // Imports implementation dependencies
 import { getSharedCalendarColors } from "./lib/sharedCalendarColors";  // Imports implementation dependencies
 import { loadCustomCalendars, saveCustomCalendars } from "./lib/customCalendars";  // Imports implementation dependencies
@@ -64,14 +64,26 @@ function loadLastLogin(user: string): string | null {
 function isStoredEvent(value: unknown): value is GroupEvent {
   if (typeof value !== "object" || value === null) return false;
   const event = value as Partial<GroupEvent>;
+  const payloadKind = typeof event.payload === "object" && event.payload !== null
+    ? event.payload.kind
+    : undefined;
+  const kind = event.kind === "personal" || event.kind === "group"
+    ? event.kind
+    : payloadKind;
   return (
     typeof event.uid === "string" &&
     typeof event.organizer === "string" &&
-    typeof event.kind === "string" &&
+    (kind === "personal" || kind === "group") &&
     Array.isArray(event.participants) &&
     typeof event.payload === "object" &&
     event.payload !== null
   );
+}
+
+function normalizeEventKind(event: GroupEvent): GroupEvent {
+  if (event.kind === "personal" || event.kind === "group") return event;
+  const payloadKind = event.payload.kind;
+  return { ...event, kind: payloadKind === "group" ? "group" : "personal" };
 }
 
 /**
@@ -93,7 +105,7 @@ function isMaskedSharedEvent(event: GroupEvent | MaskedSharedEvent): event is Ma
 function loadStoredEvents(user: string): GroupEvent[] {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(`${EVENTS_KEY}:${user}`) ?? "[]");
-    return Array.isArray(parsed) ? parsed.filter(isStoredEvent) : [];
+    return Array.isArray(parsed) ? parsed.filter(isStoredEvent).map(normalizeEventKind) : [];
   } catch {
     // A corrupt value must not white-screen the app; drop it and start fresh.
     return [];
@@ -697,7 +709,7 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
                 ...(event.calendar_id ? { calendar_id: event.calendar_id } : {})
               }
             }
-          : event
+          : normalizeEventKind(event)
       );
       const serverAttendance = snapshotPage.snapshot?.attendance ?? {};
       const serverCounters = snapshotPage.snapshot?.counters ?? {};
@@ -1012,20 +1024,8 @@ function CalendarApp({ user, token, lastLogin, onLogout }: CalendarAppProps) {
 
   const canEditDetailEvent = Boolean(currentDetailEvent && (
     currentDetailEvent.organizer === user
-    || (currentDetailEvent.maskedPrivate !== true && calendarShares.some((share) =>
-      (
-        share.owner === currentDetailEvent.organizer
-        || (
-          currentDetailEvent.kind === "group"
-          && (currentDetailEvent.payload.calendar_id ?? "group") === "group"
-          && currentDetailEvent.participants.includes(share.owner)
-        )
-      )
-      && (share.calendar === currentDetailEvent.kind
-        || share.calendar === currentDetailEvent.payload.calendar_id)
-      && (share.permissions?.[user] ?? share.permission) === "edit"
-      && share.users.includes(user)
-    ))
+    || (currentDetailEvent.maskedPrivate !== true
+      && eventCalendarPermission(currentDetailEvent, user, calendarShares) === "edit")
   ));
 
   const moveDate = (direction: -1 | 1) => {

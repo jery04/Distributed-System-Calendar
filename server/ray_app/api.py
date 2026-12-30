@@ -14,13 +14,12 @@ except ImportError:
 _QUERY_TIMEOUT_ERRORS = (TimeoutError,)
 
 from .coordinator import Coordinator  # Imports Coordinator from coordinator for implementation support
-from .fsm import (  # Imports MAX_SYNC_WAIT_SECONDS, event_calendar_shares, event_view_for_user, freebusy_event_view_for_user, masked_event_view_for_user, share_permission_for_user from fsm for implementation support
+from .fsm import (
     MAX_SYNC_WAIT_SECONDS,
-    event_calendar_shares,
+    effective_event_share_permission,
     event_view_for_user,
     freebusy_event_view_for_user,
     masked_event_view_for_user,
-    share_permission_for_user,
 )
 from .auth import (  # Imports AuthenticationNotConfigured, TokenRegistry, TokenSigner, hash_password, normalize_user_id, verify_password from auth for implementation support
     AuthenticationNotConfigured,
@@ -156,23 +155,15 @@ def _can_view_event(
         payload.get("visibility", "public") if isinstance(payload, dict) else "public",
     )
     # 3. Update or initialize state
-    shares = event_calendar_shares(event, calendar_shares)
-    # 4. Update or initialize state
-    permissions = [
-        share_permission_for_user(share, user_id)
-        for share in shares
-    ]
+    permission = effective_event_share_permission(event, user_id, calendar_shares)
     # 5. Apply conditional handling
-    if "freebusy" in permissions:
+    if permission == "freebusy":
         return False
     # 6. Apply conditional handling
     if user_id in event.get("participants", []):
         return True
     # 7. Apply conditional handling
-    if "details" in permissions or "edit" in permissions:
-        return True
-    # 8. Return the prepared result
-    return False
+    return permission in ("details", "edit")
 
 
 def _visible_snapshot(snapshot: Dict[str, Any], user_id: str) -> Dict[str, Any]:

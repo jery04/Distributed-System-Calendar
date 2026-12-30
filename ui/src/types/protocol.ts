@@ -118,6 +118,7 @@ export interface GroupEvent {
   availabilityHidden?: boolean;
   availability_hidden?: boolean;
   payload: {
+    kind?: "personal" | "group";
     title?: string;
     description?: string;
     calendar_id?: string;

@@ -2,7 +2,7 @@
  * Calendars script.
  * Provides implementation and supporting behavior for the project.
  */
-import type { CalendarShare, CustomCalendar, GroupEvent } from "../types/protocol";  // Imports implementation dependencies
+import type { CalendarShare, CalendarSharePermission, CustomCalendar, GroupEvent } from "../types/protocol";  // Imports implementation dependencies
 
 /**
 
@@ -18,6 +18,12 @@ export function eventCustomCalendarId(event: GroupEvent, customCalendars: Custom
   return null;
 }
 
+function eventKind(event: GroupEvent): GroupEvent["kind"] {
+  if (event.kind === "personal" || event.kind === "group") return event.kind;
+  const payloadKind = event.payload.kind;
+  return payloadKind === "group" ? "group" : "personal";
+}
+
 /**
 
  * Describe what eventShareCalendarId function does.
@@ -25,7 +31,7 @@ export function eventCustomCalendarId(event: GroupEvent, customCalendars: Custom
  */
 
 function eventShareCalendarId(event: GroupEvent) {
-  return event.payload.calendar_id ?? event.kind;
+  return event.payload.calendar_id ?? eventKind(event);
 }
 
 /**
@@ -39,18 +45,83 @@ function eventCalendarShares(
   currentUser: string,
   calendarShares: CalendarShare[]
 ) {
-  const calendarId = eventShareCalendarId(event);
+  const kind = eventKind(event);
+  const calendarIds = new Set([
+    eventShareCalendarId(event),
+    ...(kind === "personal" ? ["personal"] : []),
+    ...(kind === "group" ? ["group"] : [])
+  ]);
   return calendarShares.filter((share) =>
     share.users.includes(currentUser)
-    && share.calendar === calendarId
+    && calendarIds.has(share.calendar)
     && (
-      share.owner === event.organizer
+      (share.owner === event.organizer)
       || (
-        event.kind === "group"
-        && calendarId === "group"
+        kind === "group"
+        && share.calendar === "group"
         && (event.masked === true || event.participants.includes(share.owner))
       )
     )
+  );
+}
+
+export function eventCalendarPermission(
+  event: GroupEvent,
+  currentUser: string,
+  calendarShares: CalendarShare[]
+): CalendarSharePermission | null {
+  if (
+    eventKind(event) === "group"
+    && (event.state === "PROPOSED" || event.state === "NOT_CONFIRMED")
+  ) {
+    return null;
+  }
+
+  const matchingShares = eventCalendarShares(event, currentUser, calendarShares);
+  const assignedCalendarId = eventShareCalendarId(event);
+  const defaultCalendarId = eventKind(event) === "group" ? "group" : "personal";
+  const assignedCalendarShare = (
+    eventKind(event) === "personal" || eventKind(event) === "group"
+  ) && assignedCalendarId !== defaultCalendarId
+    ? matchingShares.find(
+      (share) => share.calendar === assignedCalendarId && share.owner === event.organizer
+    )
+    : undefined;
+  const assignedPermission = assignedCalendarShare?.permissions?.[currentUser]
+    ?? assignedCalendarShare?.permission;
+  if (
+    assignedPermission === "freebusy"
+    || assignedPermission === "details"
+    || assignedPermission === "edit"
+  ) {
+    return assignedPermission;
+  }
+
+  const permissions = matchingShares
+    .map((share) => {
+      const permission = share.permissions?.[currentUser] ?? share.permission;
+      return (
+        eventKind(event) === "group"
+        && share.owner !== event.organizer
+        && permission === "edit"
+      )
+        ? "details"
+        : permission;
+    })
+    .filter((permission): permission is CalendarSharePermission =>
+      permission === "freebusy" || permission === "details" || permission === "edit"
+    );
+  const permissionRank: Record<CalendarSharePermission, number> = {
+    freebusy: 0,
+    details: 1,
+    edit: 2
+  };
+  return permissions.reduce<CalendarSharePermission | null>(
+    (effective, permission) =>
+      effective === null || permissionRank[permission] < permissionRank[effective]
+        ? permission
+        : effective,
+    null
   );
 }
 
@@ -88,7 +159,7 @@ export function isEventCalendarVisible(
   groupVisible: boolean,
   currentUser: string
 ) {
-  const baseVisible = event.kind === "personal"
+  const baseVisible = eventKind(event) === "personal"
     ? event.organizer !== currentUser || personalVisible
     : groupVisible;
   const customCalendarId = eventCustomCalendarId(event, customCalendars);
@@ -113,29 +184,26 @@ export function isEventVisibleToUser(
 ) {
   const response = attendance[event.uid]?.[currentUser];
   const hasAcceptedInvitation = response?.endsWith("ACCEPTED") === true;
-  const hasPendingInvitation = event.kind === "group"
+  const hasPendingInvitation = eventKind(event) === "group"
     && event.organizer !== currentUser
     && event.participants.includes(currentUser)
     && event.state !== "CANCELLED"
     && event.state !== "EXPIRED"
     && (!response || response === "NEEDS_ACTION");
   const matchingShares = eventCalendarShares(event, currentUser, calendarShares);
-  const hasSharedCalendarAccess = matchingShares.some((share) =>
-    (share.permissions?.[currentUser] ?? share.permission) === "details"
-    || (share.permissions?.[currentUser] ?? share.permission) === "edit"
-  );
-  const hasVisibleSharedCalendarAccess = matchingShares.some((share) =>
+  const effectivePermission = eventCalendarPermission(event, currentUser, calendarShares);
+  const hasSharedCalendarAccess = effectivePermission === "details" || effectivePermission === "edit";
+  const groupShareable = eventKind(event) !== "group"
+    || (event.state !== "PROPOSED" && event.state !== "NOT_CONFIRMED");
+  const hasVisibleSharedCalendarAccess = groupShareable && matchingShares.some((share) =>
     visibleUsers.includes(share.owner)
-    && (
-      (share.permissions?.[currentUser] ?? share.permission) === "details"
-      || (share.permissions?.[currentUser] ?? share.permission) === "edit"
-    )
+    && hasSharedCalendarAccess
   );
-  const hasVisibleCalendarShare = matchingShares.some((share) =>
+  const hasVisibleCalendarShare = groupShareable && matchingShares.some((share) =>
     visibleUsers.includes(share.owner)
   );
   if (
-    event.kind === "group"
+    eventKind(event) === "group"
     && event.organizer !== currentUser
     && event.participants.includes(currentUser)
     && response?.endsWith("DECLINED")
@@ -176,7 +244,7 @@ export function maskDeclinedSharedEvent(
 ): GroupEvent {
   const response = attendance[event.uid]?.[currentUser];
   if (
-    event.kind !== "group"
+    eventKind(event) !== "group"
     || event.organizer === currentUser
     || !event.participants.includes(currentUser)
     || !response?.endsWith("DECLINED")
@@ -191,14 +259,7 @@ export function maskDeclinedSharedEvent(
 
   const matchingShares = eventCalendarShares(event, currentUser, calendarShares);
   if (!matchingShares.some((share) => visibleUsers.includes(share.owner))) return event;
-  const permissions = matchingShares.map(
-    (share) => share.permissions?.[currentUser] ?? share.permission
-  );
-  if (
-    !permissions.includes("freebusy")
-    || permissions.includes("details")
-    || permissions.includes("edit")
-  ) {
+  if (eventCalendarPermission(event, currentUser, calendarShares) !== "freebusy") {
     return event;
   }
 
@@ -207,7 +268,7 @@ export function maskDeclinedSharedEvent(
     sequence: 0,
     state: "CONFIRMED",
     organizer: event.organizer,
-    kind: event.kind,
+    kind: eventKind(event),
     participants: [],
     masked: true,
     maskedOwner: matchingShares.find((share) =>

@@ -753,7 +753,7 @@ def test_hidden_private_event_cannot_be_edited_by_calendar_editor():
 
     # 7. Update or initialize state
     event = request(
-        msg_id="01J00000000000000000000055",
+        msg_id="01J00000000000000000000057",
         uid="alice:hidden-private-edit",
     )
     # 8. Update or initialize state
@@ -1409,8 +1409,8 @@ def test_custom_calendar_share_controls_event_visibility_and_edit_access():
     assert fsm.apply(private_edit)["code"] == 403
 
 
-def test_calendar_share_does_not_include_events_from_another_calendar():
-    """A share grants access only to events assigned to that calendar."""
+def test_personal_calendar_share_includes_events_from_custom_calendars():
+    """Personal calendar shares include personal events assigned to custom layers."""
     # 0. Update or initialize state
     fsm = CalendarFSM()
     # 1. Update or initialize state
@@ -1460,7 +1460,8 @@ def test_calendar_share_does_not_include_events_from_another_calendar():
 
     # 13. Validate the expected condition
     assert set(fsm.sync_for("bob")["snapshot"]["events"]) == {
-        personal_event["uid"]
+        personal_event["uid"],
+        custom_event["uid"],
     }
 
 
@@ -1500,6 +1501,7 @@ def test_group_calendar_share_includes_legacy_group_event_without_calendar_id():
     }
     # 9. Validate the expected condition
     assert fsm.apply(group_event)["code"] == 200
+    fsm.events[group_event["uid"]]["state"] = "CONFIRMED"
 
     # 10. Update or initialize state
     bob_events = fsm.sync_for("bob")["snapshot"]["events"]
@@ -1547,8 +1549,42 @@ def test_personal_calendar_share_includes_legacy_event_without_calendar_id():
     assert bob_events[personal_event["uid"]]["payload"]["title"] == "Evento personal heredado"
 
 
-def test_group_calendar_share_from_participant_applies_to_event():
-    """A participant's group-calendar share also grants access to the event."""
+def test_legacy_personal_event_uses_payload_kind_for_default_calendar_share():
+    """A legacy event without a top-level kind still uses the default calendar."""
+    fsm = CalendarFSM()
+    share = request()
+    share["type"] = "SHARE_CALENDAR"
+    share["uid"] = "alice:calendar:personal"
+    share["payload"] = {
+        "calendar": "personal",
+        "users": ["bob"],
+        "permission": "details",
+    }
+    assert fsm.apply(share)["code"] == 200
+    accept_calendar_share(fsm, "alice", "personal", "bob")
+
+    event = request(
+        msg_id="01J00000000000000000000049",
+        uid="alice:legacy-payload-kind-event",
+    )
+    event["payload"] = {
+        "kind": "personal",
+        "title": "Evento personal heredado",
+    }
+    assert fsm.apply(event)["code"] == 200
+    fsm.events[event["uid"]].pop("kind")
+
+    bob_events = fsm.sync_for("bob")["snapshot"]["events"]
+    assert bob_events[event["uid"]]["payload"]["title"] == "Evento personal heredado"
+
+
+@pytest.mark.parametrize(
+    ("share_owner", "expected_permission"),
+    [("bob", "details"), ("alice", "edit")],
+)
+def test_group_calendar_share_edit_requires_event_organizer(
+    share_owner, expected_permission
+):
     # 0. Update or initialize state
     fsm = CalendarFSM()
     # 1. Update or initialize state
@@ -1567,6 +1603,7 @@ def test_group_calendar_share_from_participant_applies_to_event():
     }
     # 3. Validate the expected condition
     assert fsm.apply(group_event)["code"] == 200
+    fsm.events[group_event["uid"]]["state"] = "CONFIRMED"
     # 4. Update or initialize state
     fsm.attendance[group_event["uid"]] = {
         "bob": "ACCEPTED",
@@ -1577,21 +1614,21 @@ def test_group_calendar_share_from_participant_applies_to_event():
     # 5. Update or initialize state
     share = request(
         msg_id="01J00000000000000000000049",
-        sender="bob",
-        uid="bob:calendar:group",
+        sender=share_owner,
+        uid=f"{share_owner}:calendar:group",
     )
     # 6. Update or initialize state
     share["type"] = "SHARE_CALENDAR"
     # 7. Update or initialize state
     share["payload"] = {
         "calendar": "group",
-        "users": ["dave"],
+        "users": ["erin"],
         "permission": "edit",
     }
     # 8. Validate the expected condition
     assert fsm.apply(share)["code"] == 200
     # 9. Execute the operation
-    accept_calendar_share(fsm, "bob", "group", "dave")
+    accept_calendar_share(fsm, share_owner, "group", "erin")
 
     # 10. Update or initialize state
     matching_shares = fsm_module.event_calendar_shares(
@@ -1601,20 +1638,118 @@ def test_group_calendar_share_from_participant_applies_to_event():
     # 11. Validate the expected condition
     assert len(matching_shares) == 1
     # 12. Validate the expected condition
-    assert fsm_module.share_permission_for_user(matching_shares[0], "dave") == "edit"
-    # 13. Validate the expected condition
-    assert fsm._can_edit_event(fsm.events[group_event["uid"]], "dave")
+    assert fsm_module.share_permission_for_user(matching_shares[0], "erin") == "edit"
+    assert fsm_module.effective_event_share_permission(
+        fsm.events[group_event["uid"]], "erin", fsm.calendar_shares
+    ) == expected_permission
+    assert fsm._can_edit_event(fsm.events[group_event["uid"]], "erin") is (
+        expected_permission == "edit"
+    )
 
     # 14. Update or initialize state
     custom_group_event = copy.deepcopy(fsm.events[group_event["uid"]])
     # 15. Update or initialize state
     custom_group_event["payload"]["calendar_id"] = "custom-calendar"
     # 16. Validate the expected condition
-    assert fsm_module.event_calendar_shares(custom_group_event, fsm.calendar_shares) == []
+    custom_group_shares = fsm_module.event_calendar_shares(
+        custom_group_event, fsm.calendar_shares
+    )
+    assert len(custom_group_shares) == 1
+    assert custom_group_shares[0]["_owner"] == share_owner
 
 
-def test_default_calendar_share_excludes_events_placed_in_custom_calendar():
-    """Default calendar shares exclude events assigned to custom layers."""
+@pytest.mark.parametrize(
+    ("custom_permission", "group_permission", "expected_permission"),
+    [
+        ("details", "edit", "details"),
+        ("edit", "freebusy", "edit"),
+        ("freebusy", "edit", "freebusy"),
+    ],
+)
+def test_group_custom_calendar_permission_overrides_default_group_share(
+    custom_permission, group_permission, expected_permission
+):
+    fsm = CalendarFSM()
+    event = request(
+        msg_id="01J00000000000000000000055",
+        uid="alice:custom-group-event",
+    )
+    event["payload"] = {
+        "kind": "group",
+        "calendar_id": "health",
+        "participants": ["bob"],
+        "title": "Reunión en Salud",
+        "start": "2027-01-24T14:00:00Z",
+        "end": "2027-01-24T15:00:00Z",
+    }
+    assert fsm.apply(event)["code"] == 200
+    fsm.events[event["uid"]]["state"] = "CONFIRMED"
+
+    for index, (owner, calendar, permission) in enumerate(
+        (
+            ("alice", "health", custom_permission),
+            ("bob", "group", group_permission),
+        )
+    ):
+        share = request(
+            msg_id=f"01J0000000000000000000005{index + 8}",
+            sender=owner,
+            uid=f"{owner}:calendar:{calendar}",
+        )
+        share["type"] = "SHARE_CALENDAR"
+        share["payload"] = {
+            "calendar": calendar,
+            "users": ["carol"],
+            "permission": permission,
+        }
+        assert fsm.apply(share)["code"] == 200
+        accept_calendar_share(fsm, owner, calendar, "carol")
+
+    assert fsm_module.effective_event_share_permission(
+        fsm.events[event["uid"]], "carol", fsm.calendar_shares
+    ) == expected_permission
+    assert fsm._can_edit_event(fsm.events[event["uid"]], "carol") is (
+        expected_permission == "edit"
+    )
+
+
+@pytest.mark.parametrize("permission", ["freebusy", "details", "edit"])
+def test_pending_group_event_is_not_shared(permission):
+    fsm = CalendarFSM()
+    event = request(
+        msg_id="01J00000000000000000000053",
+        uid="alice:pending-group-event",
+    )
+    event["payload"] = {
+        "kind": "group",
+        "calendar_id": "group",
+        "participants": ["carol"],
+        "title": "Propuesta pendiente",
+        "start": "2027-01-24T12:00:00Z",
+        "end": "2027-01-24T13:00:00Z",
+    }
+    assert fsm.apply(event)["code"] == 200
+    assert fsm.events[event["uid"]]["state"] == "PROPOSED"
+
+    share = request(
+        msg_id="01J00000000000000000000054",
+        uid="alice:calendar:group",
+    )
+    share["type"] = "SHARE_CALENDAR"
+    share["payload"] = {
+        "calendar": "group",
+        "users": ["bob"],
+        "permission": permission,
+    }
+    assert fsm.apply(share)["code"] == 200
+    accept_calendar_share(fsm, "alice", "group", "bob")
+
+    assert event["uid"] not in fsm.sync_for("bob")["snapshot"]["events"]
+    assert event["uid"] in fsm.sync_for("carol")["snapshot"]["events"]
+
+
+def test_default_calendar_share_includes_events_placed_in_custom_calendar():
+    """Default personal calendar shares include events assigned to custom layers."""
     # 0. Update or initialize state
     fsm = CalendarFSM()
     # 1. Update or initialize state
@@ -1653,8 +1788,7 @@ def test_default_calendar_share_excludes_events_placed_in_custom_calendar():
 
     # 10. Update or initialize state
     bob_events = fsm.sync_for("bob")["snapshot"]["events"]
-    # 11. Validate the expected condition
-    assert custom_event["uid"] not in bob_events
+    assert bob_events[custom_event["uid"]]["is_private"] is True
 
     # 12. Update or initialize state
     public_custom_event = request(
@@ -1675,8 +1809,63 @@ def test_default_calendar_share_excludes_events_placed_in_custom_calendar():
 
     # 15. Update or initialize state
     bob_events = fsm.sync_for("bob")["snapshot"]["events"]
-    # 16. Validate the expected condition
-    assert public_custom_event["uid"] not in bob_events
+    assert bob_events[public_custom_event["uid"]]["payload"]["title"] == (
+        "Evento público en Hobbies"
+    )
+
+
+@pytest.mark.parametrize(
+    ("health_permission", "personal_permission"),
+    [
+        ("freebusy", "edit"),
+        ("details", "edit"),
+        ("edit", "freebusy"),
+    ],
+)
+def test_personal_calendar_share_uses_assigned_calendar_permission(
+    health_permission, personal_permission
+):
+    fsm = CalendarFSM()
+    for index, (calendar, permission) in enumerate((
+        ("health", health_permission),
+        ("personal", personal_permission),
+    )):
+        share = request(
+            msg_id=f"01J0000000000000000000005{index}",
+            uid=f"alice:calendar:{calendar}",
+        )
+        share["type"] = "SHARE_CALENDAR"
+        share["payload"] = {
+            "calendar": calendar,
+            "users": ["bob"],
+            "permission": permission,
+        }
+        assert fsm.apply(share)["code"] == 200
+        accept_calendar_share(fsm, "alice", calendar, "bob")
+
+    event = request(
+        msg_id="01J00000000000000000000052",
+        uid="alice:overlapping-shares-event",
+    )
+    event["payload"] = {
+        "kind": "personal",
+        "title": "Evento con permisos combinados",
+        "calendar_id": "health",
+        "start": "2026-12-24T18:00:00Z",
+        "end": "2026-12-24T19:00:00Z",
+        "visibility": "public",
+    }
+    assert fsm.apply(event)["code"] == 200
+
+    shared_event = fsm.sync_for("bob")["snapshot"]["events"][event["uid"]]
+    if health_permission == "freebusy":
+        assert shared_event["masked"] is True
+        assert shared_event["permission"] == "freebusy"
+    else:
+        assert shared_event["payload"]["title"] == "Evento con permisos combinados"
+    assert fsm._can_edit_event(fsm.events[event["uid"]], "bob") is (
+        health_permission == "edit"
+    )
 
 
 def test_freebusy_share_only_counts_events_in_the_shared_calendar():

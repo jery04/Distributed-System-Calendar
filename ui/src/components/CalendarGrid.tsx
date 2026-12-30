@@ -126,15 +126,17 @@ function eventVisuals(
   isPendingInvitation: boolean,
   isAcceptedInvitation: boolean
 ): EventVisuals {
-  const sharedOwner = eventSharedCalendarOwner(event, currentUser, visibleUsers, calendarShares);
-  const colorOwner = sharedOwner ?? (isAcceptedInvitation ? undefined : event.organizer);
-  const sharedColor = event.organizer === currentUser || !colorOwner
-    ? undefined
-    : sharedCalendarColors[colorOwner];
   const calendarId = eventCustomCalendarId(event, customCalendars);
   const layer = calendarId
     ? customCalendars.find((calendar) => calendar.id === calendarId)
     : undefined;
+  const sharedOwner = eventSharedCalendarOwner(event, currentUser, visibleUsers, calendarShares);
+  const colorOwner = isAcceptedInvitation
+    ? undefined
+    : sharedOwner ?? event.organizer;
+  const sharedColor = event.organizer === currentUser || layer || !colorOwner
+    ? undefined
+    : sharedCalendarColors[colorOwner];
   const accentColor = sharedColor
     ?? (event.state === "CONFIRMED"
       ? "#6e93cc"
@@ -241,7 +243,17 @@ function eventLocalDateKey(value?: string) {
 
  */
 
-function MaskedAvailability({ event }: { event: GroupEvent }) {
+function MaskedAvailability({
+  event,
+  currentUser,
+  visibleUsers,
+  calendarShares
+}: {
+  event: GroupEvent;
+  currentUser: string;
+  visibleUsers: string[];
+  calendarShares: CalendarShare[];
+}) {
   const freeBusyPermission = event.maskedPermission === "freebusy";
   const privateEvent = event.maskedPrivate === true
     || event.maskedPermission === "details"
@@ -268,7 +280,21 @@ function MaskedAvailability({ event }: { event: GroupEvent }) {
     );
   }
   const isAvailable = event.maskedAvailability === "available";
-  const owner = event.maskedOwner ?? event.organizer;
+  let owner = event.maskedOwner ?? event.organizer;
+  if (
+    freeBusyPermission
+    && event.kind === "group"
+    && owner === event.organizer
+  ) {
+    const ownerLookupEvent = { ...event };
+    delete ownerLookupEvent.maskedOwner;
+    owner = eventSharedCalendarOwner(
+      ownerLookupEvent,
+      currentUser,
+      visibleUsers,
+      calendarShares
+    ) ?? owner;
+  }
   if (privateEvent && !freeBusyPermission) {
     return (
       <span className="masked-availability busy">
@@ -569,7 +595,12 @@ export function CalendarGrid(props: Props) {
                   className={`agenda-item masked-event${visuals.sharedColor ? " shared-calendar-event" : ""}`}
                   style={visuals.style}
                 >
-                  <MaskedAvailability event={event} />
+                  <MaskedAvailability
+                    event={event}
+                    currentUser={props.currentUser}
+                    visibleUsers={props.busyUsers}
+                    calendarShares={props.calendarShares}
+                  />
                 </div>
               );
             }
@@ -703,7 +734,12 @@ export function CalendarGrid(props: Props) {
                     style={visuals.style}
                     onClick={(event) => event.stopPropagation()}
                   >
-                    <MaskedAvailability event={event} />
+                    <MaskedAvailability
+                      event={event}
+                      currentUser={props.currentUser}
+                      visibleUsers={props.busyUsers}
+                      calendarShares={props.calendarShares}
+                    />
                   </div>
                 );
               }
@@ -793,7 +829,12 @@ export function CalendarGrid(props: Props) {
                 minHeight: 0
               }}
             >
-              <MaskedAvailability event={event} />
+              <MaskedAvailability
+                event={event}
+                currentUser={props.currentUser}
+                visibleUsers={props.busyUsers}
+                calendarShares={props.calendarShares}
+              />
             </div>
           );
         }
