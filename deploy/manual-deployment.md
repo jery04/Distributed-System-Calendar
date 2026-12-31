@@ -53,7 +53,7 @@ the replicas directly.
 - Available host ports: `5173` and `8081`–`8083`.
 
 Backend dependencies are `fastapi`, `uvicorn`, `cryptography` and `PyYAML`
-(`pytest` and `httpx` for tests) from `pyproject.toml`. Ray is not required.
+(`pytest`, `httpx`, and `httpx2` for tests) from `pyproject.toml`. Ray is not required.
 
 ## 🚀 Start the deployment
 

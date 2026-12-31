@@ -139,7 +139,7 @@ def test_manual_documents_public_and_protected_http_endpoints():
     manual = (DEPLOY / "manual-deployment.md").read_text(encoding="utf-8")
 
     # 1. Update or initialize state
-    replica_start = manual.index("### Replica HTTP endpoints")
+    replica_start = manual.index("Replica HTTP endpoints")
     # 2. Update or initialize state
     replica_end = manual.index("\n## ", replica_start)
     # 3. Update or initialize state
@@ -184,7 +184,7 @@ def test_manual_documents_public_and_protected_http_endpoints():
     assert "SDCAL_INTERNAL_DEV_MODE" in replica_section
 
     # 13. Update or initialize state
-    api_start = manual.index("### API HTTP endpoints")
+    api_start = manual.index("API HTTP endpoints")
     # 14. Update or initialize state
     api_end = manual.index("\n## ", api_start)
     # 15. Update or initialize state
